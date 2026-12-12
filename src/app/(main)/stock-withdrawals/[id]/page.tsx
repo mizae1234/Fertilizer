@@ -31,17 +31,17 @@ export default async function StockWithdrawalDetailPage({ params }: Props) {
 
     return (
         <div className="animate-fade-in max-w-4xl mx-auto">
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
                 <div className="flex items-center gap-3">
                     <div>
-                        <div className="flex items-center gap-2">
-                            <h1 className="text-xl sm:text-2xl font-bold text-gray-800">{wd.withdrawalNumber}</h1>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <h1 className={`text-xl sm:text-2xl font-bold ${isCancelled ? 'text-gray-400 line-through' : 'text-gray-800'}`}>{wd.withdrawalNumber}</h1>
                             <StatusBadge status={wd.status} />
                         </div>
                         <p className="text-sm text-gray-500 mt-1">ใบเบิกสินค้า</p>
                     </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                     {!isCancelled && adminUser && <CancelWithdrawalButton id={id} withdrawalNumber={wd.withdrawalNumber} />}
                     <PrintWithdrawalButton id={id} />
                     <Link href="/stock-withdrawals" className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">

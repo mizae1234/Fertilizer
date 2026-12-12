@@ -1,4 +1,5 @@
 import { getStockWithdrawals } from '@/app/actions/stock-withdrawals';
+import { isServerAdmin } from '@/lib/server-auth';
 import Link from 'next/link';
 import { formatDateTime } from '@/lib/utils';
 import { Suspense } from 'react';
@@ -6,6 +7,7 @@ import DateRangeFilter from '@/components/DateRangeFilter';
 import PageHeader from '@/components/PageHeader';
 import Pagination from '@/components/Pagination';
 import StatusBadge from '@/components/StatusBadge';
+import CancelWithdrawalButton from './[id]/CancelWithdrawalButton';
 
 interface Props { searchParams: Promise<{ page?: string; search?: string; from?: string; to?: string }> }
 
@@ -17,7 +19,10 @@ export default async function StockWithdrawalsPage({ searchParams }: Props) {
     const from = sp.from || (search ? '' : defaultFrom());
     const to = sp.to || '';
 
-    const { records, totalPages, total } = await getStockWithdrawals(page, from, to, search);
+    const [{ records, totalPages, total }, isAdmin] = await Promise.all([
+        getStockWithdrawals(page, from, to, search),
+        isServerAdmin(),
+    ]);
 
     const buildUrl = (params: Record<string, string>) => {
         const p = new URLSearchParams();
@@ -77,22 +82,46 @@ export default async function StockWithdrawalsPage({ searchParams }: Props) {
                             <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">สถานะ</th>
                             <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">สร้างโดย</th>
                             <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">วันที่</th>
+                            {isAdmin && <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase">จัดการ</th>}
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-50">
                         {records.length === 0 ? (
-                            <tr><td colSpan={6} className="px-4 py-12 text-center text-gray-400">ไม่พบรายการ</td></tr>
+                            <tr><td colSpan={isAdmin ? 7 : 6} className="px-4 py-12 text-center text-gray-400">ไม่พบรายการ</td></tr>
                         ) : (
-                            records.map(r => (
-                                <tr key={r.id} className="hover:bg-gray-50">
-                                    <td className="px-4 py-3"><Link href={`/stock-withdrawals/${r.id}`} className="text-sm font-medium text-violet-600 hover:underline">{r.withdrawalNumber}</Link></td>
+                            records.map(r => {
+                                const isCancelled = r.status === 'CANCELLED';
+                                return (
+                                <tr key={r.id} className={`hover:bg-gray-50 ${isCancelled ? 'opacity-65 bg-gray-50/50' : ''}`}>
+                                    <td className="px-4 py-3">
+                                        <Link
+                                            href={`/stock-withdrawals/${r.id}`}
+                                            className={`text-sm font-medium hover:underline ${isCancelled ? 'text-gray-400 line-through' : 'text-violet-600'}`}
+                                        >
+                                            {r.withdrawalNumber}
+                                        </Link>
+                                    </td>
                                     <td className="px-4 py-3 text-sm text-gray-800">{r.requesterName}</td>
                                     <td className="px-4 py-3 text-sm text-gray-600">{r._count.items} รายการ</td>
                                     <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
                                     <td className="px-4 py-3 text-sm text-gray-600">{r.createdBy.name}</td>
                                     <td className="px-4 py-3 text-sm text-gray-500">{formatDateTime(r.createdAt)}</td>
+                                    {isAdmin && (
+                                        <td className="px-4 py-3 text-right">
+                                            {!isCancelled ? (
+                                                <CancelWithdrawalButton
+                                                    id={r.id}
+                                                    withdrawalNumber={r.withdrawalNumber}
+                                                    compact
+                                                />
+                                            ) : (
+                                                <span className="text-xs text-gray-300">-</span>
+                                            )}
+                                        </td>
+                                    )}
                                 </tr>
-                            ))
+                                );
+                            })
                         )}
                     </tbody>
                 </table>
@@ -107,20 +136,33 @@ export default async function StockWithdrawalsPage({ searchParams }: Props) {
                 {records.length === 0 ? (
                     <div className="text-center py-12 text-gray-400 bg-white rounded-xl shadow-md border border-gray-100">ไม่พบรายการ</div>
                 ) : (
-                    records.map(r => (
-                        <Link key={r.id} href={`/stock-withdrawals/${r.id}`}
-                            className="block bg-white rounded-xl shadow-md border border-gray-100 p-4 hover:shadow-lg transition-shadow">
-                            <div className="flex items-center justify-between mb-2">
-                                <span className="text-sm font-semibold text-violet-600">{r.withdrawalNumber}</span>
-                                <StatusBadge status={r.status} />
-                            </div>
-                            <p className="text-sm font-medium text-gray-800 mb-1">ผู้รับสินค้า: {r.requesterName}</p>
-                            <div className="flex items-center justify-between text-xs text-gray-500">
-                                <span>{r._count.items} รายการ</span>
-                                <span>{formatDateTime(r.createdAt)}</span>
-                            </div>
-                        </Link>
-                    ))
+                    records.map(r => {
+                        const isCancelled = r.status === 'CANCELLED';
+                        return (
+                        <div key={r.id} className={`bg-white rounded-xl shadow-md border border-gray-100 p-4 ${isCancelled ? 'opacity-70' : ''}`}>
+                            <Link href={`/stock-withdrawals/${r.id}`} className="block">
+                                <div className="flex items-center justify-between mb-2">
+                                    <span className={`text-sm font-semibold ${isCancelled ? 'text-gray-400 line-through' : 'text-violet-600'}`}>{r.withdrawalNumber}</span>
+                                    <StatusBadge status={r.status} />
+                                </div>
+                                <p className="text-sm font-medium text-gray-800 mb-1">ผู้รับสินค้า: {r.requesterName}</p>
+                                <div className="flex items-center justify-between text-xs text-gray-500">
+                                    <span>{r._count.items} รายการ</span>
+                                    <span>{formatDateTime(r.createdAt)}</span>
+                                </div>
+                            </Link>
+                            {isAdmin && !isCancelled && (
+                                <div className="mt-3 pt-2.5 border-t border-gray-100 flex justify-end">
+                                    <CancelWithdrawalButton
+                                        id={r.id}
+                                        withdrawalNumber={r.withdrawalNumber}
+                                        compact
+                                    />
+                                </div>
+                            )}
+                        </div>
+                        );
+                    })
                 )}
                 {totalPages > 1 && (
                     <Pagination page={page} totalPages={totalPages} basePath="/stock-withdrawals" params={{ search, from, to }} />

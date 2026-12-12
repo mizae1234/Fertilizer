@@ -3,6 +3,7 @@
 import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { generateNumber } from '@/lib/generateNumber';
+import { getServerUser } from '@/lib/server-auth';
 import { roundQty } from '@/lib/utils';
 
 export async function createFactoryReturn(data: {
@@ -176,56 +177,113 @@ export async function getFactoryReturns(page = 1, from = '', to = '', search = '
 }
 
 export async function cancelFactoryReturn(id: string) {
+    const user = await getServerUser();
+    if (!user) throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+    if (user.role !== 'ADMIN') {
+        throw new Error('ไม่มีสิทธิ์ยกเลิกใบเคลมคืน (เฉพาะ ADMIN เท่านั้น)');
+    }
+
     const fr = await prisma.factoryReturn.findUnique({
         where: { id },
         include: { items: true },
     });
-    if (!fr) throw new Error('ไม่พบรายการเคลมคืน');
+    if (!fr || fr.deletedAt) throw new Error('ไม่พบรายการเคลมคืน');
     if (fr.status === 'CANCELLED') throw new Error('รายการนี้ถูกยกเลิกแล้ว');
 
-    await prisma.$transaction(async (tx) => {
-        // Look up original FACTORY_RETURN stock transactions for base-unit quantities
-        const originalTxs = await tx.stockTransaction.findMany({
-            where: { reference: fr.returnNumber, type: 'FACTORY_RETURN' },
-        });
-
-        for (const item of fr.items) {
-            // Find matching stock transaction for this product+warehouse
-            const matchingTx = originalTxs.find(
-                st => st.productId === item.productId && st.warehouseId === item.warehouseId
-            );
-            const qtyToRestore = roundQty(matchingTx ? Math.abs(matchingTx.quantity) : item.quantity);
-            const curStock = await tx.productStock.findUnique({
-                where: { productId_warehouseId: { productId: item.productId, warehouseId: item.warehouseId } },
+    await prisma.$transaction(
+        async (tx) => {
+            const claimed = await tx.factoryReturn.updateMany({
+                where: { id, status: { not: 'CANCELLED' }, deletedAt: null },
+                data: { status: 'CANCELLED' },
             });
+            if (claimed.count === 0) {
+                throw new Error('รายการนี้ถูกยกเลิกไปแล้ว กรุณารีเฟรชหน้าจอ');
+            }
 
-            // Restore stock
-            await tx.productStock.update({
-                where: { productId_warehouseId: { productId: item.productId, warehouseId: item.warehouseId } },
-                data: { quantity: roundQty((curStock?.quantity ?? 0) + qtyToRestore) },
+            const dbAdmin = await tx.user.findUnique({
+                where: { id: user.userId },
+                select: { id: true },
             });
+            const actorUserId = dbAdmin ? dbAdmin.id : fr.createdById;
 
-            // Create cancellation stock transaction
-            await tx.stockTransaction.create({
-                data: {
-                    productId: item.productId,
-                    warehouseId: item.warehouseId,
-                    type: 'FACTORY_RETURN',
-                    quantity: qtyToRestore,
-                    unitCost: item.unitCost,
-                    reference: fr.returnNumber,
-                    userId: fr.createdById,
-                    notes: `ยกเลิกเคลมคืนโรงงาน ${fr.returnNumber}`,
-                },
-            });
-        }
+            const restoreGroups = new Map<
+                string,
+                { productId: string; warehouseId: string; restoreQty: number; fallbackCost: number }
+            >();
 
-        await tx.factoryReturn.update({
-            where: { id },
-            data: { status: 'CANCELLED' },
-        });
-    });
+            for (const item of fr.items) {
+                const qty = roundQty(Math.abs(Number(item.quantity)));
+                if (qty <= 0) continue;
+                const key = `${item.productId}_${item.warehouseId}`;
+                const existingGroup = restoreGroups.get(key);
+                if (existingGroup) {
+                    existingGroup.restoreQty = roundQty(existingGroup.restoreQty + qty);
+                } else {
+                    restoreGroups.set(key, {
+                        productId: item.productId,
+                        warehouseId: item.warehouseId,
+                        restoreQty: qty,
+                        fallbackCost: Number(item.unitCost) || 0,
+                    });
+                }
+            }
+
+            for (const group of restoreGroups.values()) {
+                const curStock = await tx.productStock.findUnique({
+                    where: {
+                        productId_warehouseId: {
+                            productId: group.productId,
+                            warehouseId: group.warehouseId,
+                        },
+                    },
+                });
+
+                await tx.productStock.upsert({
+                    where: {
+                        productId_warehouseId: {
+                            productId: group.productId,
+                            warehouseId: group.warehouseId,
+                        },
+                    },
+                    update: {
+                        quantity: roundQty((curStock?.quantity ?? 0) + group.restoreQty),
+                    },
+                    create: {
+                        productId: group.productId,
+                        warehouseId: group.warehouseId,
+                        quantity: group.restoreQty,
+                        avgCost: group.fallbackCost,
+                        lastCost: group.fallbackCost,
+                    },
+                });
+            }
+
+            const txRows = fr.items
+                .map((item) => {
+                    const qtyToRestore = roundQty(Math.abs(Number(item.quantity)));
+                    if (qtyToRestore <= 0) return null;
+                    return {
+                        productId: item.productId,
+                        warehouseId: item.warehouseId,
+                        type: 'FACTORY_RETURN' as const,
+                        quantity: qtyToRestore,
+                        unitCost: item.unitCost,
+                        reference: fr.returnNumber,
+                        userId: actorUserId,
+                        notes: `ยกเลิกเคลมคืนโรงงาน ${fr.returnNumber}`,
+                    };
+                })
+                .filter((r): r is NonNullable<typeof r> => r !== null);
+
+            if (txRows.length > 0) {
+                await tx.stockTransaction.createMany({ data: txRows });
+            }
+        },
+        { timeout: 30000 }
+    );
 
     revalidatePath('/factory-returns');
     revalidatePath(`/factory-returns/${id}`);
+    revalidatePath('/products');
+    revalidatePath('/reports');
 }
