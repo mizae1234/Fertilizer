@@ -6,6 +6,14 @@ import { updateGoodsReceive, approveGoodsReceive, rejectGoodsReceive, deleteGood
 import StatusBadge from '@/components/StatusBadge';
 import ConfirmModal from '@/components/ConfirmModal';
 import AlertModal from '@/components/AlertModal';
+import GrDiscountField from '@/components/goods-receive/GrDiscountField';
+import GrBillSummaryCard from '@/components/goods-receive/GrBillSummaryCard';
+import {
+    computeGrBillTotals,
+    computeEffectiveGrItemUnitCost,
+    resolveDiscountInputToFields,
+    type DiscountMode,
+} from '@/lib/gr-discount-math';
 import { formatCurrency, formatDate, formatDateTime, roundQty } from '@/lib/utils';
 import { useUser } from '@/hooks/useUser';
 import PrintGoodsReceiveButton from './PrintGoodsReceiveButton';
@@ -24,6 +32,8 @@ interface GRItem {
     warehouseName: string;
     quantity: number;
     unitCost: number;
+    discountMode: DiscountMode;
+    discountInput: string;
     lotNo: string;
     mfgDate?: string;
     expDate?: string;
@@ -36,6 +46,7 @@ interface GRDetail {
     vendorId: string;
     status: string;
     discount?: number | string;
+    discountPercent?: number | string | null;
     totalAmount: number | string;
     notes: string | null;
     receivedDate: string;
@@ -56,6 +67,8 @@ interface GRDetail {
         warehouseId: string;
         quantity: number;
         unitCost: number | string;
+        itemDiscount?: number | string;
+        itemDiscountPercent?: number | string | null;
         totalCost: number | string;
         lotNo: string | null;
         mfgDate?: string | null;
@@ -176,6 +189,7 @@ export default function GoodsReceiveDetailPage() {
     const [poNumber, setPoNumber] = useState('');
     const [receivedDate, setReceivedDate] = useState('');
     const [notes, setNotes] = useState('');
+    const [billDiscountMode, setBillDiscountMode] = useState<DiscountMode>('AMOUNT');
     const [billDiscount, setBillDiscount] = useState('');
     const [items, setItems] = useState<GRItem[]>([]);
     const [vendorSearchText, setVendorSearchText] = useState('');
@@ -210,6 +224,41 @@ export default function GoodsReceiveDetailPage() {
     const isPending = gr?.status === 'PENDING';
     const isCancelled = gr?.status === 'CANCELLED';
 
+    const applyDetailToEditableState = useCallback((data: GRDetail) => {
+        const hasBillPct = data.discountPercent != null && Number(data.discountPercent) > 0;
+        setBillDiscountMode(hasBillPct ? 'PERCENT' : 'AMOUNT');
+        setBillDiscount(
+            hasBillPct
+                ? String(Number(data.discountPercent))
+                : Number(data.discount) > 0
+                    ? String(Number(data.discount))
+                    : ''
+        );
+        setItems(data.items.map(item => {
+            const hasItemPct = item.itemDiscountPercent != null && Number(item.itemDiscountPercent) > 0;
+            return {
+                id: item.id,
+                productId: item.productId,
+                productName: item.product.name,
+                productCode: item.product.code,
+                productUnit: item.product.unit,
+                warehouseId: item.warehouseId,
+                warehouseName: item.warehouse.name,
+                quantity: item.quantity,
+                unitCost: Number(item.unitCost),
+                discountMode: hasItemPct ? 'PERCENT' : 'AMOUNT',
+                discountInput: hasItemPct
+                    ? String(Number(item.itemDiscountPercent))
+                    : Number(item.itemDiscount) > 0
+                        ? String(Number(item.itemDiscount))
+                        : '',
+                lotNo: item.lotNo || '',
+                mfgDate: item.mfgDate ? new Date(item.mfgDate).toISOString().split('T')[0] : '',
+                expDate: item.expDate ? new Date(item.expDate).toISOString().split('T')[0] : '',
+            };
+        }));
+    }, []);
+
     // Fetch GR data
     useEffect(() => {
         fetch(`/api/goods-receive/${id}`)
@@ -220,21 +269,7 @@ export default function GoodsReceiveDetailPage() {
                 setPoNumber(data.poNumber || '');
                 setReceivedDate(data.receivedDate ? new Date(data.receivedDate).toISOString().split('T')[0] : '');
                 setNotes(data.notes || '');
-                setBillDiscount(Number(data.discount) > 0 ? String(Number(data.discount)) : '');
-                setItems(data.items.map(item => ({
-                    id: item.id,
-                    productId: item.productId,
-                    productName: item.product.name,
-                    productCode: item.product.code,
-                    productUnit: item.product.unit,
-                    warehouseId: item.warehouseId,
-                    warehouseName: item.warehouse.name,
-                    quantity: item.quantity,
-                    unitCost: Number(item.unitCost),
-                    lotNo: item.lotNo || '',
-                    mfgDate: item.mfgDate ? new Date(item.mfgDate).toISOString().split('T')[0] : '',
-                    expDate: item.expDate ? new Date(item.expDate).toISOString().split('T')[0] : '',
-                })));
+                applyDetailToEditableState(data);
                 setGoodsPaid(data.goodsPaid || false);
                 setShippingPaid(data.shippingPaid || false);
                 setShippingCost(Number(data.shippingCost) ? String(Number(data.shippingCost)) : '');
@@ -243,7 +278,7 @@ export default function GoodsReceiveDetailPage() {
                 setVendorSearchText(data.vendor?.name || '');
                 setLoading(false);
             });
-    }, [id]);
+    }, [id, applyDetailToEditableState]);
 
     // Fetch lookup data
     useEffect(() => {
@@ -261,7 +296,24 @@ export default function GoodsReceiveDetailPage() {
 
     // Item helpers
     const addItem = () => {
-        setItems([...items, { productId: '', productName: '', productCode: '', productUnit: '', warehouseId: warehouses[0]?.id || '', warehouseName: warehouses[0]?.name || '', quantity: 1, unitCost: 0, lotNo: '', mfgDate: '', expDate: '' }]);
+        setItems([
+            ...items,
+            {
+                productId: '',
+                productName: '',
+                productCode: '',
+                productUnit: '',
+                warehouseId: warehouses[0]?.id || '',
+                warehouseName: warehouses[0]?.name || '',
+                quantity: 1,
+                unitCost: 0,
+                discountMode: 'AMOUNT',
+                discountInput: '',
+                lotNo: '',
+                mfgDate: '',
+                expDate: '',
+            },
+        ]);
     };
 
     const removeItem = (idx: number) => {
@@ -282,38 +334,75 @@ export default function GoodsReceiveDetailPage() {
         setItems(newItems);
     };
 
-    const subtotal = items.reduce((s, i) => s + i.quantity * i.unitCost, 0);
-    const parsedPendingDiscount = Math.min(subtotal, Math.max(0, parseFloat(billDiscount) || 0));
-    const total = Math.max(0, subtotal - parsedPendingDiscount);
+    const normalizedPendingItems = items.map(item => {
+        const lineGross = Math.max(0, Math.round(item.quantity * item.unitCost * 100) / 100);
+        const { amount, percent } = resolveDiscountInputToFields(item.discountMode, item.discountInput, lineGross);
+        return {
+            ...item,
+            itemDiscount: amount,
+            itemDiscountPercent: percent,
+        };
+    });
+    const pendingPreBillSubtotal = normalizedPendingItems.reduce(
+        (sum, i) => sum + Math.max(0, Math.round(i.quantity * i.unitCost * 100) / 100 - i.itemDiscount),
+        0
+    );
+    const resolvedPendingBillDisc = resolveDiscountInputToFields(
+        billDiscountMode,
+        billDiscount,
+        pendingPreBillSubtotal
+    );
+    const pendingBillTotals = computeGrBillTotals(
+        normalizedPendingItems,
+        resolvedPendingBillDisc.amount,
+        resolvedPendingBillDisc.percent
+    );
+    const total = pendingBillTotals.netTotalAmount;
+
+    const buildPendingUpdatePayload = () => {
+        const validItems = normalizedPendingItems.filter(i => i.productId && i.warehouseId && i.quantity > 0);
+        if (validItems.length === 0) return null;
+        const validPreBillSub = validItems.reduce(
+            (sum, i) => sum + Math.max(0, Math.round(i.quantity * i.unitCost * 100) / 100 - i.itemDiscount),
+            0
+        );
+        const validBillDisc = resolveDiscountInputToFields(billDiscountMode, billDiscount, validPreBillSub);
+        const submitTotals = computeGrBillTotals(validItems, validBillDisc.amount, validBillDisc.percent);
+
+        return {
+            vendorId,
+            poNumber: poNumber || undefined,
+            receivedDate,
+            notes: notes || undefined,
+            discount: submitTotals.discount,
+            discountPercent: submitTotals.discountPercent,
+            items: validItems.map(i => ({
+                productId: i.productId,
+                warehouseId: i.warehouseId,
+                quantity: i.quantity,
+                unitCost: i.unitCost,
+                itemDiscount: i.itemDiscount,
+                itemDiscountPercent: i.itemDiscountPercent,
+                lotNo: i.lotNo || undefined,
+                mfgDate: i.mfgDate || undefined,
+                expDate: i.expDate || undefined,
+            })),
+        };
+    };
 
     // Save changes
     const handleSave = async () => {
         if (!vendorId) { showAlert('กรุณาเลือกผู้ขาย', 'warning', 'ข้อมูลไม่ครบ'); return; }
-        const validItems = items.filter(i => i.productId && i.warehouseId && i.quantity > 0);
-        if (validItems.length === 0) { showAlert('กรุณาเพิ่มรายการสินค้า', 'warning', 'ข้อมูลไม่ครบ'); return; }
+        const payload = buildPendingUpdatePayload();
+        if (!payload) { showAlert('กรุณาเพิ่มรายการสินค้า', 'warning', 'ข้อมูลไม่ครบ'); return; }
 
         setSaving(true);
         try {
-            const updated = await updateGoodsReceive(id, {
-                vendorId,
-                poNumber: poNumber || undefined,
-                receivedDate,
-                notes: notes || undefined,
-                discount: parsedPendingDiscount,
-                items: validItems.map(i => ({
-                    productId: i.productId,
-                    warehouseId: i.warehouseId,
-                    quantity: i.quantity,
-                    unitCost: i.unitCost,
-                    lotNo: i.lotNo || undefined,
-                    mfgDate: i.mfgDate || undefined,
-                    expDate: i.expDate || undefined,
-                })),
-            });
+            const updated = await updateGoodsReceive(id, payload);
             if (updated) {
-                const serialized = JSON.parse(JSON.stringify(updated));
+                const serialized: GRDetail = JSON.parse(JSON.stringify(updated));
                 setGr(serialized);
-                setBillDiscount(Number(serialized.discount) > 0 ? String(Number(serialized.discount)) : '');
+                applyDetailToEditableState(serialized);
             }
             showAlert('บันทึกการแก้ไขเรียบร้อย', 'success', 'สำเร็จ');
         } catch (error) {
@@ -326,28 +415,13 @@ export default function GoodsReceiveDetailPage() {
     // Approve
     const handleApprove = async () => {
         if (!vendorId) { showAlert('กรุณาเลือกผู้ขาย', 'warning', 'ข้อมูลไม่ครบ'); setShowApprove(false); return; }
-        const validItems = items.filter(i => i.productId && i.warehouseId && i.quantity > 0);
-        if (validItems.length === 0) { showAlert('กรุณาเพิ่มรายการสินค้า', 'warning', 'ข้อมูลไม่ครบ'); setShowApprove(false); return; }
+        const payload = buildPendingUpdatePayload();
+        if (!payload) { showAlert('กรุณาเพิ่มรายการสินค้า', 'warning', 'ข้อมูลไม่ครบ'); setShowApprove(false); return; }
 
         setActionLoading('approve');
         try {
             // บันทึกการแก้ไขก่อนอนุมัติ
-            await updateGoodsReceive(id, {
-                vendorId,
-                poNumber: poNumber || undefined,
-                receivedDate,
-                notes: notes || undefined,
-                discount: parsedPendingDiscount,
-                items: validItems.map(i => ({
-                    productId: i.productId,
-                    warehouseId: i.warehouseId,
-                    quantity: i.quantity,
-                    unitCost: i.unitCost,
-                    lotNo: i.lotNo || undefined,
-                    mfgDate: i.mfgDate || undefined,
-                    expDate: i.expDate || undefined,
-                })),
-            });
+            await updateGoodsReceive(id, payload);
 
             await approveGoodsReceive(id, Object.keys(costMethodOverrides).length > 0 ? costMethodOverrides : undefined);
             router.push('/goods-receive');
@@ -646,9 +720,16 @@ export default function GoodsReceiveDetailPage() {
                         {items.map((item, idx) => {
                             const productCostMethod = gr?.items.find(i => i.productId === item.productId)?.product?.costMethod;
                             const currentMethod = costMethodOverrides[item.productId] ?? productCostMethod ?? 'LAST';
+                            const lineCalc = pendingBillTotals.lines[idx];
+                            const netUnitCost = computeEffectiveGrItemUnitCost(
+                                normalizedPendingItems[idx],
+                                pendingBillTotals.discountRatio
+                            );
+                            const hasAnyDiscountOnLine =
+                                lineCalc.itemDiscount > 0 || (pendingBillTotals.discount > 0 && item.unitCost > 0);
                             return (
                             <div key={idx} className="p-4 sm:px-6 space-y-2.5">
-                                <div className="flex flex-wrap lg:flex-nowrap gap-3 items-end">
+                                <div className="flex flex-wrap lg:flex-nowrap gap-3 items-start">
                                     {/* Product */}
                                     <div className="w-full lg:flex-1 lg:min-w-0">
                                         <label className="text-xs text-gray-400 mb-1 block">สินค้า</label>
@@ -659,7 +740,7 @@ export default function GoodsReceiveDetailPage() {
                                         />
                                     </div>
                                     {/* Warehouse */}
-                                    <div className="w-[calc(50%-6px)] sm:w-44 lg:w-48 shrink-0">
+                                    <div className="w-[calc(50%-6px)] sm:w-40 lg:w-44 shrink-0">
                                         <label className="text-xs text-gray-400 mb-1 block">คลัง</label>
                                         <select
                                             value={item.warehouseId}
@@ -670,7 +751,7 @@ export default function GoodsReceiveDetailPage() {
                                         </select>
                                     </div>
                                     {/* Qty */}
-                                    <div className="w-28 lg:w-32 shrink-0">
+                                    <div className="w-24 lg:w-28 shrink-0">
                                         <label className="text-xs text-gray-400 mb-1 block">จำนวน</label>
                                         <input
                                             type="number" min={0.0001} step="any" value={item.quantity}
@@ -679,21 +760,34 @@ export default function GoodsReceiveDetailPage() {
                                             className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm text-right tabular-nums focus:ring-2 focus:ring-emerald-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                         />
                                     </div>
-                                    {/* Unit Cost */}
+                                    {/* Unit Cost & Item Discount */}
                                     {user?.role === 'ADMIN' && (
-                                        <div className="w-40 lg:w-48 shrink-0">
-                                            <label className="text-xs text-gray-400 mb-1 block">ต้นทุน/หน่วย</label>
-                                            <input
-                                                type="number" min={0} step="0.01" value={item.unitCost}
-                                                onFocus={e => e.target.select()}
-                                                onChange={e => updateItem(idx, 'unitCost', parseFloat(e.target.value) || 0)}
-                                                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm text-right tabular-nums font-medium focus:ring-2 focus:ring-emerald-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                            />
-                                        </div>
+                                        <>
+                                            <div className="w-32 lg:w-36 shrink-0">
+                                                <label className="text-xs text-gray-400 mb-1 block">ต้นทุน/หน่วย</label>
+                                                <input
+                                                    type="number" min={0} step="0.01" value={item.unitCost}
+                                                    onFocus={e => e.target.select()}
+                                                    onChange={e => updateItem(idx, 'unitCost', parseFloat(e.target.value) || 0)}
+                                                    className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm text-right tabular-nums font-medium focus:ring-2 focus:ring-emerald-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                />
+                                            </div>
+                                            <div className="w-40 lg:w-44 shrink-0">
+                                                <label className="text-xs text-amber-600 font-medium mb-1 block">ส่วนลดรวมรายการ</label>
+                                                <GrDiscountField
+                                                    variant="item"
+                                                    mode={item.discountMode}
+                                                    value={item.discountInput}
+                                                    baseAmount={lineCalc.lineGross}
+                                                    onModeChange={m => updateItem(idx, 'discountMode', m)}
+                                                    onValueChange={v => updateItem(idx, 'discountInput', v)}
+                                                />
+                                            </div>
+                                        </>
                                     )}
                                     {/* Cost Method */}
                                     {user?.role === 'ADMIN' && (
-                                        <div className="w-36 lg:w-40 shrink-0">
+                                        <div className="w-32 lg:w-36 shrink-0">
                                             <label className="text-xs text-gray-400 mb-1 block">ประเภทต้นทุน</label>
                                             <select
                                                 value={currentMethod}
@@ -708,7 +802,7 @@ export default function GoodsReceiveDetailPage() {
                                     )}
                                     {/* Manual cost input */}
                                     {user?.role === 'ADMIN' && currentMethod === 'MANUAL' && (
-                                        <div className="w-40 lg:w-44 shrink-0">
+                                        <div className="w-36 lg:w-40 shrink-0">
                                             <label className="text-xs text-gray-400 mb-1 block">ต้นทุนเอง</label>
                                             <input
                                                 type="number" min={0} step="0.01" value={item.unitCost}
@@ -719,7 +813,7 @@ export default function GoodsReceiveDetailPage() {
                                         </div>
                                     )}
                                     {/* Remove */}
-                                    <div className="flex items-end gap-2 shrink-0">
+                                    <div className="flex items-end gap-2 shrink-0 pt-5">
                                         {items.length > 1 && (
                                             <button onClick={() => removeItem(idx)} className="p-2 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="ลบรายการ">
                                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -758,8 +852,20 @@ export default function GoodsReceiveDetailPage() {
                                     </div>
                                     {user?.role === 'ADMIN' && (
                                         <div className="ml-auto text-right">
+                                            {lineCalc.itemDiscount > 0 && (
+                                                <span className="text-xs text-gray-400 line-through mr-1.5 tabular-nums">
+                                                    {formatCurrency(lineCalc.lineGross)}
+                                                </span>
+                                            )}
                                             <span className="text-xs text-gray-400">รวม: </span>
-                                            <span className="text-sm font-semibold text-gray-700">{formatCurrency(item.quantity * item.unitCost)}</span>
+                                            <span className="text-sm font-semibold text-gray-700 tabular-nums">
+                                                {formatCurrency(lineCalc.lineAfterItemDiscount)}
+                                            </span>
+                                            {hasAnyDiscountOnLine && item.quantity > 0 && (
+                                                <span className="ml-2 text-[11px] text-emerald-600 font-medium tabular-nums">
+                                                    (ทุนสุทธิ {formatCurrency(netUnitCost)}/หน่วย)
+                                                </span>
+                                            )}
                                         </div>
                                     )}
                                 </div>
@@ -767,8 +873,11 @@ export default function GoodsReceiveDetailPage() {
                             );
                         })}
                     </div>
-                ) : (
+                ) : (() => {
                     /* Read-only Items Table */
+                    const readOnlyTotals = computeGrBillTotals(gr.items, gr.discount, gr.discountPercent);
+                    const hasAnyItemDiscount = readOnlyTotals.itemDiscountTotal > 0;
+                    return (
                     <>
                         {/* Desktop */}
                         <table className="hidden sm:table w-full">
@@ -781,11 +890,16 @@ export default function GoodsReceiveDetailPage() {
                                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500">วันหมดอายุ</th>
                                     <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500">จำนวน</th>
                                     {user?.role === 'ADMIN' && <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500">ต้นทุน/หน่วย</th>}
+                                    {user?.role === 'ADMIN' && hasAnyItemDiscount && <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500">ส่วนลดรายการ</th>}
                                     {user?.role === 'ADMIN' && <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500">รวม</th>}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-50">
-                                {gr.items.map(item => (
+                                {gr.items.map((item, idx) => {
+                                    const lineCalc = readOnlyTotals.lines[idx];
+                                    const netUnit = computeEffectiveGrItemUnitCost(item, readOnlyTotals.discountRatio);
+                                    const showNetUnit = Math.round(netUnit * 100) < Math.round(Number(item.unitCost) * 100);
+                                    return (
                                     <tr key={item.id}>
                                         <td className="px-4 py-3">
                                             <p className="text-sm font-medium text-gray-800">{item.product.name}</p>
@@ -803,30 +917,48 @@ export default function GoodsReceiveDetailPage() {
                                         </td>
                                         <td className="px-4 py-3 text-sm text-gray-800 text-right">{item.quantity} {item.product.unit}</td>
                                         {user?.role === 'ADMIN' && (
-                                            <td className="px-4 py-3 text-sm text-gray-800 text-right">
+                                            <td className="px-4 py-3 text-sm text-gray-800 text-right tabular-nums">
                                                 <div>{formatCurrency(Number(item.unitCost))}</div>
-                                                {Number(gr.discount || 0) > 0 && Number(item.unitCost) > 0 && (() => {
-                                                    const rawSub = gr.items.reduce((s, x) => s + Number(x.totalCost), 0);
-                                                    const disc = Math.min(rawSub, Math.max(0, Number(gr.discount || 0)));
-                                                    const netUnit = rawSub > 0 ? Number(item.unitCost) * ((rawSub - disc) / rawSub) : Number(item.unitCost);
-                                                    return (
-                                                        <div className="text-[11px] text-emerald-600 font-medium">
-                                                            ทุนสุทธิ {formatCurrency(netUnit)}
-                                                        </div>
-                                                    );
-                                                })()}
+                                                {showNetUnit && (
+                                                    <div className="text-[11px] text-emerald-600 font-medium">
+                                                        ทุนสุทธิ {formatCurrency(netUnit)}
+                                                    </div>
+                                                )}
                                             </td>
                                         )}
-                                        {user?.role === 'ADMIN' && <td className="px-4 py-3 text-sm font-semibold text-gray-800 text-right">{formatCurrency(Number(item.totalCost))}</td>}
+                                        {user?.role === 'ADMIN' && hasAnyItemDiscount && (
+                                            <td className="px-4 py-3 text-sm text-right tabular-nums">
+                                                {lineCalc.itemDiscount > 0 ? (
+                                                    <div className="text-amber-600 font-medium">
+                                                        <div>-{formatCurrency(lineCalc.itemDiscount)}</div>
+                                                        {lineCalc.itemDiscountPercent && (
+                                                            <div className="text-[11px] text-amber-500">({lineCalc.itemDiscountPercent}%)</div>
+                                                        )}
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-gray-300">-</span>
+                                                )}
+                                            </td>
+                                        )}
+                                        {user?.role === 'ADMIN' && (
+                                            <td className="px-4 py-3 text-sm font-semibold text-gray-800 text-right tabular-nums">
+                                                {formatCurrency(lineCalc.lineAfterItemDiscount)}
+                                            </td>
+                                        )}
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                         </table>
                         {/* Mobile */}
                         <div className="sm:hidden divide-y divide-gray-50">
-                            {gr.items.map(item => (
-                                <div key={item.id} className="p-4">
-                                    <div className="flex justify-between items-start mb-1">
+                            {gr.items.map((item, idx) => {
+                                const lineCalc = readOnlyTotals.lines[idx];
+                                const netUnit = computeEffectiveGrItemUnitCost(item, readOnlyTotals.discountRatio);
+                                const showNetUnit = Math.round(netUnit * 100) < Math.round(Number(item.unitCost) * 100);
+                                return (
+                                <div key={item.id} className="p-4 space-y-1">
+                                    <div className="flex justify-between items-start">
                                         <div>
                                             <p className="text-sm font-medium text-gray-800">{item.product.name}</p>
                                             <p className="text-xs text-gray-400">
@@ -836,77 +968,57 @@ export default function GoodsReceiveDetailPage() {
                                                 {item.expDate ? ` · หมดอายุ: ${formatDate(item.expDate)}` : ''}
                                             </p>
                                         </div>
-                                        {user?.role === 'ADMIN' && <p className="text-sm font-bold text-gray-800">{formatCurrency(Number(item.totalCost))}</p>}
+                                        {user?.role === 'ADMIN' && (
+                                            <div className="text-right tabular-nums">
+                                                <p className="text-sm font-bold text-gray-800">{formatCurrency(lineCalc.lineAfterItemDiscount)}</p>
+                                                {lineCalc.itemDiscount > 0 && (
+                                                    <p className="text-[11px] text-amber-600">
+                                                        ลด -{formatCurrency(lineCalc.itemDiscount)}
+                                                        {lineCalc.itemDiscountPercent ? ` (${lineCalc.itemDiscountPercent}%)` : ''}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
                                     <div className="flex justify-between text-xs text-gray-500">
                                         <span>{item.quantity} {item.product.unit}</span>
-                                        {user?.role === 'ADMIN' && <span>@ {formatCurrency(Number(item.unitCost))}</span>}
+                                        {user?.role === 'ADMIN' && (
+                                            <span className="tabular-nums">
+                                                @ {formatCurrency(Number(item.unitCost))}
+                                                {showNetUnit && (
+                                                    <span className="text-emerald-600 font-medium ml-1.5">
+                                                        (สุทธิ {formatCurrency(netUnit)})
+                                                    </span>
+                                                )}
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </>
-                )}
+                    );
+                })()}
 
                 {/* Total & Bill Discount */}
                 {user?.role === 'ADMIN' && (
                     <div className="bg-gray-50 border-t border-gray-200 px-4 sm:px-6 py-4 flex justify-end rounded-b-xl">
                         {isPending ? (
-                            <div className="w-full sm:w-80 space-y-2">
-                                <div className="flex justify-between items-center text-sm text-gray-600">
-                                    <span>ยอดรวมก่อนส่วนลด</span>
-                                    <span className="font-medium tabular-nums">{formatCurrency(subtotal)}</span>
-                                </div>
-                                <div className="flex justify-between items-center gap-3">
-                                    <label className="text-sm font-medium text-red-600 shrink-0">ส่วนลดท้ายบิล (บาท)</label>
-                                    <input
-                                        type="number"
-                                        min={0}
-                                        max={subtotal}
-                                        step="0.01"
-                                        value={billDiscount}
-                                        onFocus={e => e.target.select()}
-                                        onChange={e => setBillDiscount(e.target.value)}
-                                        placeholder="0.00"
-                                        className="w-36 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50/40 text-sm text-right font-medium text-red-600 tabular-nums focus:ring-2 focus:ring-red-400 focus:border-transparent outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                    />
-                                </div>
-                                {parsedPendingDiscount > 0 && (
-                                    <p className="text-[11px] text-gray-400 text-right">
-                                        * เฉลี่ยหักต้นทุนสินค้าในคลังและรายงานอัตโนมัติเมื่ออนุมัติ
-                                    </p>
-                                )}
-                                <div className="pt-2 border-t border-gray-200 flex justify-between items-center">
-                                    <span className="text-sm font-semibold text-gray-700">มูลค่าสุทธิ</span>
-                                    <span className="text-lg font-bold text-emerald-600 tabular-nums">{formatCurrency(total)}</span>
-                                </div>
-                            </div>
-                        ) : (() => {
-                            const savedDiscount = Number(gr.discount || 0);
-                            const savedSubtotal = gr.items.reduce((s, x) => s + Number(x.totalCost), 0);
-                            return (
-                                <div className="w-full sm:w-80 space-y-1.5">
-                                    {savedDiscount > 0 && (
-                                        <>
-                                            <div className="flex justify-between items-center text-sm text-gray-600">
-                                                <span>ยอดรวมก่อนส่วนลด</span>
-                                                <span className="tabular-nums">{formatCurrency(savedSubtotal)}</span>
-                                            </div>
-                                            <div className="flex justify-between items-center text-sm font-medium text-red-600">
-                                                <span>ส่วนลดท้ายบิล</span>
-                                                <span className="tabular-nums">-{formatCurrency(savedDiscount)}</span>
-                                            </div>
-                                        </>
-                                    )}
-                                    <div className={`flex justify-between items-center ${savedDiscount > 0 ? 'pt-1.5 border-t border-gray-200' : ''}`}>
-                                        <span className="text-sm font-semibold text-gray-600">{savedDiscount > 0 ? 'มูลค่าสุทธิ' : 'มูลค่ารวม'}</span>
-                                        <span className={`text-lg font-bold tabular-nums ${isCancelled ? 'text-gray-400 line-through' : 'text-emerald-600'}`}>
-                                            {formatCurrency(Number(gr.totalAmount))}
-                                        </span>
-                                    </div>
-                                </div>
-                            );
-                        })()}
+                            <GrBillSummaryCard
+                                editable
+                                totals={pendingBillTotals}
+                                billDiscountMode={billDiscountMode}
+                                billDiscountValue={billDiscount}
+                                onBillDiscountModeChange={setBillDiscountMode}
+                                onBillDiscountValueChange={setBillDiscount}
+                            />
+                        ) : (
+                            <GrBillSummaryCard
+                                totals={computeGrBillTotals(gr.items, gr.discount, gr.discountPercent)}
+                                isCancelled={isCancelled}
+                            />
+                        )}
                     </div>
                 )}
             </div>

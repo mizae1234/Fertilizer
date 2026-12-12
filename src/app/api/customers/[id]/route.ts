@@ -22,7 +22,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
             customerGroup: { select: { name: true } },
             pointTransactions: {
                 orderBy: { createdAt: 'desc' },
-                take: 50,
+                take: 500,
                 ...(hasDateFilter ? { where: { createdAt: dateFilter } } : {}),
             },
             sales: {

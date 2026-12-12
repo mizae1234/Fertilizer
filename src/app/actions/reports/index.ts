@@ -15,3 +15,4 @@ export {
     getVendorCustomerReport,
     getCustomerVendorProductBreakdown,
 } from './vendor-customer-reports';
+export { getTransferReport, type TransferReportParams } from './transfer-reports';

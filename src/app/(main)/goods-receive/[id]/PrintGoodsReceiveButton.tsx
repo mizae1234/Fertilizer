@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useUser } from '@/hooks/useUser';
 import { formatCurrency } from '@/lib/utils';
+import { computeGrBillTotals } from '@/lib/gr-discount-math';
 
 interface GoodsReceiveData {
     id: string;
@@ -14,6 +15,7 @@ interface GoodsReceiveData {
     cancelledAt?: string | null;
     cancelReason?: string | null;
     discount?: number | string;
+    discountPercent?: number | string | null;
     totalAmount: number | string;
     notes: string | null;
     vendor: { name: string; phone: string | null; lineId: string | null };
@@ -23,6 +25,8 @@ interface GoodsReceiveData {
         id: string;
         quantity: number;
         unitCost: number | string;
+        itemDiscount?: number | string;
+        itemDiscountPercent?: number | string | null;
         totalCost: number | string;
         lotNo: string | null;
         mfgDate?: string | null;
@@ -59,6 +63,8 @@ export default function PrintGoodsReceiveButton({ id }: { id: string }) {
             const dateStr = receivedDate.toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
 
             const isStaff = user?.role === 'STAFF';
+            const billTotals = computeGrBillTotals(data.items, data.discount, data.discountPercent);
+            const hasAnyItemDiscount = billTotals.itemDiscountTotal > 0;
 
             // Build HTML content
             const html = `
@@ -113,17 +119,23 @@ export default function PrintGoodsReceiveButton({ id }: { id: string }) {
         <thead>
             <tr>
                 <th style="width:30px;">#</th>
-                <th style="width:90px;">รหัส</th>
+                <th style="width:85px;">รหัส</th>
                 <th>ชื่อสินค้า</th>
-                <th style="width:80px;">คลัง</th>
-                <th style="width:90px;">Lot / หมดอายุ</th>
-                <th style="width:80px;" class="center">จำนวน</th>
+                <th style="width:75px;">คลัง</th>
+                <th style="width:85px;">Lot / หมดอายุ</th>
+                <th style="width:75px;" class="center">จำนวน</th>
                 ${!isStaff ? `<th style="width:80px;" class="right">ต้นทุน/หน่วย</th>` : ''}
+                ${!isStaff && hasAnyItemDiscount ? `<th style="width:80px;" class="right">ส่วนลด</th>` : ''}
                 ${!isStaff ? `<th style="width:90px;" class="right">รวม</th>` : ''}
             </tr>
         </thead>
         <tbody>
-            ${data.items.map((item, idx) => `
+            ${data.items.map((item, idx) => {
+                const lineCalc = billTotals.lines[idx];
+                const itemDiscStr = lineCalc.itemDiscount > 0
+                    ? `-${formatCurrency(lineCalc.itemDiscount)}${lineCalc.itemDiscountPercent ? `<div style="font-size:10px;color:#d97706;">(${lineCalc.itemDiscountPercent}%)</div>` : ''}`
+                    : '-';
+                return `
             <tr>
                 <td class="center">${idx + 1}</td>
                 <td>${item.product.code}</td>
@@ -136,29 +148,37 @@ export default function PrintGoodsReceiveButton({ id }: { id: string }) {
                 </td>
                 <td class="center">${item.quantity} ${item.product.unit}</td>
                 ${!isStaff ? `<td class="right">${formatCurrency(Number(item.unitCost))}</td>` : ''}
-                ${!isStaff ? `<td class="right font-semibold">${formatCurrency(Number(item.totalCost))}</td>` : ''}
-            </tr>`).join('')}
+                ${!isStaff && hasAnyItemDiscount ? `<td class="right" style="color:#d97706;">${itemDiscStr}</td>` : ''}
+                ${!isStaff ? `<td class="right font-semibold">${formatCurrency(lineCalc.lineAfterItemDiscount)}</td>` : ''}
+            </tr>`;
+            }).join('')}
         </tbody>
     </table>
 
     ${!isStaff ? (() => {
-        const savedDiscount = Number(data.discount || 0);
-        const savedSubtotal = data.items.reduce((s, item) => s + Number(item.totalCost), 0);
         return `
     <div style="margin-top:14px;display:flex;justify-content:flex-end;">
-        <div style="width:260px;font-size:13px;border-top:1.5px solid #333;padding-top:8px;">
-            ${savedDiscount > 0 ? `
+        <div style="width:270px;font-size:13px;border-top:1.5px solid #333;padding-top:8px;">
+            ${billTotals.totalDiscount > 0 ? `
             <div style="display:flex;justify-content:space-between;font-size:12px;color:#4b5563;margin-bottom:3px;">
                 <span>ยอดรวมก่อนส่วนลด:</span>
-                <span>${formatCurrency(savedSubtotal)}</span>
+                <span>${formatCurrency(billTotals.grossSubtotal)}</span>
             </div>
-            <div style="display:flex;justify-content:space-between;font-size:12px;color:#dc2626;margin-bottom:4px;">
-                <span>ส่วนลดท้ายบิล:</span>
-                <span>-${formatCurrency(savedDiscount)}</span>
+            ${billTotals.itemDiscountTotal > 0 ? `
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:#d97706;margin-bottom:3px;">
+                <span>ส่วนลดรายสินค้ารวม:</span>
+                <span>-${formatCurrency(billTotals.itemDiscountTotal)}</span>
             </div>
             ` : ''}
+            ${billTotals.discount > 0 ? `
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:#dc2626;margin-bottom:4px;">
+                <span>ส่วนลดท้ายบิล${billTotals.discountPercent ? ` (${billTotals.discountPercent}%)` : ''}:</span>
+                <span>-${formatCurrency(billTotals.discount)}</span>
+            </div>
+            ` : ''}
+            ` : ''}
             <div style="display:flex;justify-content:space-between;font-weight:700;">
-                <span>${savedDiscount > 0 ? 'มูลค่าสุทธิ:' : 'มูลค่ารวม:'}</span>
+                <span>${billTotals.totalDiscount > 0 ? 'มูลค่าสุทธิ:' : 'มูลค่ารวม:'}</span>
                 <span style="color:#059669;">${formatCurrency(Number(data.totalAmount))}</span>
             </div>
         </div>

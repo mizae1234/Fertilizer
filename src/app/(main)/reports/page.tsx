@@ -6,6 +6,7 @@ import { getSalesOverview, getSalesDetail, getTopProducts, getCustomerReport } f
 import { getInventoryReport, getStockDetailReport, getCashFlowReport, getArProductDetails, getPnLReport, getPnLDetail, getSaleReturnReport } from '@/app/actions/reports';
 import { getStockWithdrawals } from '@/app/actions/stock-withdrawals';
 import SalesOverviewSection from '@/components/reports/SalesOverviewSection';
+import TransfersReportSection from '@/components/reports/transfers/TransfersReportSection';
 import StatusBadge from '@/components/StatusBadge';
 import * as XLSX from 'xlsx';
 
@@ -899,7 +900,7 @@ function SalesTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }) {
 
 // ==================== INVENTORY TAB ====================
 function InventoryTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }) {
-    const [section, setSection] = useState<'overview' | 'detail' | 'withdrawals' | 'returns'>('overview');
+    const [section, setSection] = useState<'overview' | 'detail' | 'withdrawals' | 'transfers' | 'returns'>('overview');
     const [data, setData] = useState<Awaited<ReturnType<typeof getInventoryReport>> | null>(null);
     const [detailData, setDetailData] = useState<Awaited<ReturnType<typeof getStockDetailReport>> | null>(null);
     const [withdrawalsData, setWithdrawalsData] = useState<{ records: any[]; totalPages: number; total: number; totalCost?: number } | null>(null);
@@ -927,6 +928,8 @@ function InventoryTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
             } else if (section === 'returns') {
                 const d = await getSaleReturnReport({ page: returnsPage, dateFrom, dateTo, search: returnsSearch });
                 setReturnsData(JSON.parse(JSON.stringify(d)));
+            } else if (section === 'transfers') {
+                // Handled inside modular TransfersReportSection
             }
         } catch (e) { console.error(e); }
         setLoading(false);
@@ -991,6 +994,7 @@ function InventoryTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
                         { key: 'overview' as const, label: '📦 ภาพรวมสต็อก' },
                         { key: 'detail' as const, label: '📊 สินค้า / กำไร' },
                         { key: 'withdrawals' as const, label: '📤 รายการเบิกสินค้า' },
+                        { key: 'transfers' as const, label: '🔄 รายการโอนย้าย' },
                         { key: 'returns' as const, label: '🔄 รายการคืนสินค้า' },
                     ].map(s => (
                         <button key={s.key} onClick={() => setSection(s.key)}
@@ -1220,6 +1224,10 @@ function InventoryTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
                         </>
                     )}
                 </div>
+            )}
+
+            {section === 'transfers' && (
+                <TransfersReportSection dateFrom={dateFrom} dateTo={dateTo} />
             )}
 
             {section === 'returns' && returnsData && (
@@ -1476,6 +1484,8 @@ function FinancialTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
             { 'รายการ': 'ต้นทุนสินค้าที่เบิก', 'จำนวน': -pnlData.withdrawalCost },
             { 'รายการ': 'กำไรสุทธิ', 'จำนวน': pnlData.netProfit },
             ...(pnlData.factoryReturnCost > 0 ? [{ 'รายการ': 'มูลค่าส่งเคลมโรงงาน (ไม่นำมาคิดกำไร/ขาดทุน)', 'จำนวน': pnlData.factoryReturnCost }] : []),
+            ...(pnlData.branchTransferOutCost > 0 ? [{ 'รายการ': 'มูลค่าต้นทุนโอนออกต่างสาขา (ไม่นำมาคิดกำไร/ขาดทุน)', 'จำนวน': -pnlData.branchTransferOutCost }] : []),
+            ...(pnlData.branchTransferInCost > 0 ? [{ 'รายการ': 'มูลค่าต้นทุนรับโอนเข้าจากสาขาอื่น (ไม่นำมาคิดกำไร/ขาดทุน)', 'จำนวน': pnlData.branchTransferInCost }] : []),
         ];
         exportToExcel(rows, `PnL_${dateFrom || 'all'}_${dateTo || 'all'}`);
     };
@@ -1569,9 +1579,17 @@ function FinancialTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
                                     <span className="text-sm font-bold text-gray-800">กำไรสุทธิ</span>
                                     <span className={`text-sm font-bold ${pnlData.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{formatCurrency(pnlData.netProfit)}</span>
                                 </div>
-                                {pnlData.factoryReturnCost > 0 && (
-                                    <div className="mt-3 pt-3 border-t border-gray-100">
-                                        <Row label="ℹ️ มูลค่าส่งเคลม (ไม่หักกำไร)" value={formatCurrency(pnlData.factoryReturnCost)} color="text-gray-500" />
+                                {(pnlData.factoryReturnCost > 0 || pnlData.branchTransferOutCost > 0 || pnlData.branchTransferInCost > 0) && (
+                                    <div className="mt-3 pt-3 border-t border-gray-100 space-y-1.5">
+                                        {pnlData.factoryReturnCost > 0 && (
+                                            <Row label="ℹ️ มูลค่าส่งเคลม (ไม่หักกำไร)" value={formatCurrency(pnlData.factoryReturnCost)} color="text-gray-500" />
+                                        )}
+                                        {pnlData.branchTransferOutCost > 0 && (
+                                            <Row label="ℹ️ มูลค่าต้นทุนโอนออกต่างสาขา (ไม่หักกำไร/ขาดทุน)" value={`-${formatCurrency(pnlData.branchTransferOutCost)}`} color="text-indigo-600" />
+                                        )}
+                                        {pnlData.branchTransferInCost > 0 && (
+                                            <Row label="ℹ️ มูลค่าต้นทุนรับโอนเข้าต่างสาขา (ไม่คิดเป็นรายได้)" value={`+${formatCurrency(pnlData.branchTransferInCost)}`} color="text-teal-600" />
+                                        )}
                                     </div>
                                 )}
                             </div>

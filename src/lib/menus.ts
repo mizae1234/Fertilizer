@@ -20,6 +20,7 @@ export const MENU_GROUPS = [
             { name: 'ผู้ส่งสินค้า', href: '/vendors', icon: '🚚' },
             { name: 'ลูกค้า', href: '/customers', icon: '👥' },
             { name: 'กลุ่มลูกค้า', href: '/customer-groups', icon: '🏷️' },
+            { name: 'ของรางวัล & แลกแต้ม', href: '/point-rewards', icon: '🏆' },
             { name: 'Template บิล', href: '/settings/receipt-template', icon: '🧾' },
             { name: 'หมวดหมู่สินค้า', href: '/settings/product-groups', icon: '📦' },
             { name: 'บัญชีร้านค้า', href: '/bank-accounts', icon: '🏦' },

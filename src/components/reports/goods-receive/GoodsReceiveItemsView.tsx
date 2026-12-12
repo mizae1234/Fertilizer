@@ -225,8 +225,12 @@ export default function GoodsReceiveItemsView({
                                                         {formatCurrency(row.netUnitCost)}
                                                     </span>
                                                     {hasDiscount && (
-                                                        <p className="text-[10px] text-amber-600">
+                                                        <p
+                                                            className="text-[10px] text-amber-600"
+                                                            title={`ลดรายสินค้า ${formatCurrency(row.itemDiscount)}${row.itemDiscountPercent ? ` (${row.itemDiscountPercent}%)` : ''} + เฉลี่ยท้ายบิล ${formatCurrency(row.billDiscountShare)}`}
+                                                        >
                                                             ลด -{formatCurrency(row.discountShare)}
+                                                            {row.itemDiscountPercent ? ` (รายตัว ${row.itemDiscountPercent}%)` : ''}
                                                         </p>
                                                     )}
                                                 </td>

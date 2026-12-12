@@ -105,7 +105,12 @@ export default async function ReceiptPage({ params, searchParams }: { params: Pr
         paperSize: '80mm',
     };
 
-    const cashReceived = sale.cashReceived ? Number(sale.cashReceived) : cashReceivedParam;
+    const hasCashPayment =
+        Array.isArray(saleData.payments) &&
+        saleData.payments.some((p: { method: string; amount: number }) => p.method === 'CASH' && Number(p.amount) > 0);
+    const cashReceived = hasCashPayment
+        ? (sale.cashReceived ? Number(sale.cashReceived) : cashReceivedParam)
+        : undefined;
 
     return <ReceiptPrint sale={saleData} template={templateData} cashReceived={cashReceived} />;
 }

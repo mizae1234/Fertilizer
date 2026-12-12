@@ -251,7 +251,7 @@ export default function ReceiptPrint({ sale, template, cashReceived }: { sale: S
                         );
                     })}
 
-                    {cashReceived && cashReceived > 0 ? (
+                    {cashTotal > 0 && cashReceived && cashReceived >= cashTotal ? (
                         <>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: smallFontSize, marginTop: '1px' }}>
                                 <span>รับเงินสด</span>
@@ -259,10 +259,10 @@ export default function ReceiptPrint({ sale, template, cashReceived }: { sale: S
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: smallFontSize, fontWeight: 'bold', marginTop: '1px' }}>
                                 <span>เงินทอน</span>
-                                <span>{formatCurrency(cashReceived - cashTotal)}</span>
+                                <span>{formatCurrency(Math.max(0, cashReceived - cashTotal))}</span>
                             </div>
                         </>
-                    ) : change > 0 && (
+                    ) : cashTotal > 0 && change > 0 && (
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: smallFontSize, fontWeight: 'bold', marginTop: '1px' }}>
                             <span>เงินทอน</span>
                             <span>{formatCurrency(change)}</span>

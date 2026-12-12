@@ -4,6 +4,15 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { createGoodsReceive } from '@/app/actions/goods-receive';
 import AlertModal from '@/components/AlertModal';
+import GrDiscountField from '@/components/goods-receive/GrDiscountField';
+import GrBillSummaryCard from '@/components/goods-receive/GrBillSummaryCard';
+import {
+    computeGrBillTotals,
+    computeEffectiveGrItemUnitCost,
+    resolveDiscountInputToFields,
+    type DiscountMode,
+} from '@/lib/gr-discount-math';
+import { formatCurrency } from '@/lib/utils';
 import { useUser } from '@/hooks/useUser';
 
 interface Vendor { id: string; name: string; phone: string | null }
@@ -16,6 +25,8 @@ interface LineItem {
     warehouseId: string;
     quantity: number;
     unitCost: number;
+    discountMode: DiscountMode;
+    discountInput: string;
     lotNo: string;
     mfgDate?: string;
     expDate?: string;
@@ -220,6 +231,7 @@ export default function NewGoodsReceivePage() {
     const [poNumber, setPoNumber] = useState('');
     const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
     const [notes, setNotes] = useState('');
+    const [billDiscountMode, setBillDiscountMode] = useState<DiscountMode>('AMOUNT');
     const [billDiscount, setBillDiscount] = useState('');
     const [defaultWarehouseId, setDefaultWarehouseId] = useState('');
     const [alertModal, setAlertModal] = useState<{ open: boolean; message: string; type: 'success' | 'error' | 'warning' | 'info'; title?: string }>({ open: false, message: '', type: 'info' });
@@ -244,8 +256,9 @@ export default function NewGoodsReceivePage() {
     const addItem = () => {
         setItems([...items, {
             productId: '', productName: '', productCode: '',
-            warehouseId: defaultWarehouseId, quantity: 1, unitCost: 0, lotNo: '',
-            mfgDate: '', expDate: '',
+            warehouseId: defaultWarehouseId, quantity: 1, unitCost: 0,
+            discountMode: 'AMOUNT', discountInput: '',
+            lotNo: '', mfgDate: '', expDate: '',
         }]);
     };
 
@@ -270,15 +283,38 @@ export default function NewGoodsReceivePage() {
         setItems(updated);
     };
 
-    const subtotalAmount = items.reduce((sum, item) => sum + (item.quantity * item.unitCost), 0);
-    const parsedDiscount = Math.min(subtotalAmount, Math.max(0, parseFloat(billDiscount) || 0));
-    const totalAmount = Math.max(0, subtotalAmount - parsedDiscount);
+    const normalizedItems = items.map(item => {
+        const lineGross = Math.max(0, Math.round(item.quantity * item.unitCost * 100) / 100);
+        const { amount, percent } = resolveDiscountInputToFields(item.discountMode, item.discountInput, lineGross);
+        return {
+            ...item,
+            itemDiscount: amount,
+            itemDiscountPercent: percent,
+        };
+    });
+    const preBillSubtotal = normalizedItems.reduce(
+        (sum, item) => sum + Math.max(0, Math.round(item.quantity * item.unitCost * 100) / 100 - item.itemDiscount),
+        0
+    );
+    const resolvedBillDisc = resolveDiscountInputToFields(billDiscountMode, billDiscount, preBillSubtotal);
+    const billTotals = computeGrBillTotals(
+        normalizedItems,
+        resolvedBillDisc.amount,
+        resolvedBillDisc.percent
+    );
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!vendorId) { showAlert('กรุณาเลือกผู้ขาย/โรงงาน/บริษัท', 'warning', 'ข้อมูลไม่ครบ'); return; }
-        const validItems = items.filter(i => i.productId && i.warehouseId && i.quantity > 0);
+        const validItems = normalizedItems.filter(i => i.productId && i.warehouseId && i.quantity > 0);
         if (validItems.length === 0) { showAlert('กรุณาเพิ่มรายการสินค้า', 'warning', 'ข้อมูลไม่ครบ'); return; }
+
+        const validPreBillSub = validItems.reduce(
+            (sum, i) => sum + Math.max(0, Math.round(i.quantity * i.unitCost * 100) / 100 - i.itemDiscount),
+            0
+        );
+        const validBillDisc = resolveDiscountInputToFields(billDiscountMode, billDiscount, validPreBillSub);
+        const submitTotals = computeGrBillTotals(validItems, validBillDisc.amount, validBillDisc.percent);
 
         setLoading(true);
         try {
@@ -291,12 +327,15 @@ export default function NewGoodsReceivePage() {
                 poNumber: poNumber || undefined,
                 receivedDate,
                 notes: notes || undefined,
-                discount: parsedDiscount,
+                discount: submitTotals.discount,
+                discountPercent: submitTotals.discountPercent,
                 items: validItems.map(i => ({
                     productId: i.productId,
                     warehouseId: i.warehouseId,
                     quantity: i.quantity,
                     unitCost: i.unitCost,
+                    itemDiscount: i.itemDiscount,
+                    itemDiscountPercent: i.itemDiscountPercent,
                     lotNo: i.lotNo || undefined,
                     mfgDate: i.mfgDate || undefined,
                     expDate: i.expDate || undefined,
@@ -426,11 +465,14 @@ export default function NewGoodsReceivePage() {
                         <div className="space-y-3">
                             {items.map((item, idx) => {
                                 const isCustomWarehouse = item.warehouseId !== defaultWarehouseId;
+                                const lineCalc = billTotals.lines[idx];
+                                const netUnitCost = computeEffectiveGrItemUnitCost(normalizedItems[idx], billTotals.discountRatio);
+                                const hasAnyDiscountOnLine = lineCalc.itemDiscount > 0 || (billTotals.discount > 0 && item.unitCost > 0);
                                 return (
                                     <div key={idx} className="p-3 sm:p-4 bg-gray-50 rounded-xl space-y-2.5">
                                         {/* ─── Desktop: clean 2-level row ─── */}
                                         <div className="hidden sm:block space-y-2">
-                                            <div className="flex items-end gap-3">
+                                            <div className="flex items-start gap-3">
                                                 <div className="flex-1 min-w-0">
                                                     <label className="block text-xs text-gray-500 mb-1">สินค้า</label>
                                                     <ProductPicker
@@ -439,7 +481,7 @@ export default function NewGoodsReceivePage() {
                                                         onChange={(pid, product) => handleProductSelect(idx, pid, product)}
                                                     />
                                                 </div>
-                                                <div className="w-28 lg:w-32 shrink-0">
+                                                <div className="w-24 lg:w-28 shrink-0">
                                                     <label className="block text-xs text-gray-500 mb-1">จำนวน</label>
                                                     <input
                                                         type="number"
@@ -453,21 +495,34 @@ export default function NewGoodsReceivePage() {
                                                     />
                                                 </div>
                                                 {user?.role === 'ADMIN' && (
-                                                    <div className="w-40 lg:w-48 shrink-0">
-                                                        <label className="block text-xs text-gray-500 mb-1">ต้นทุน/หน่วย</label>
-                                                        <input
-                                                            type="number"
-                                                            value={item.unitCost}
-                                                            onChange={(e) => updateItem(idx, 'unitCost', parseFloat(e.target.value) || 0)}
-                                                            onFocus={(e) => e.target.select()}
-                                                            className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-right tabular-nums font-medium bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                            min="0"
-                                                            step="0.01"
-                                                            required
-                                                        />
-                                                    </div>
+                                                    <>
+                                                        <div className="w-32 lg:w-36 shrink-0">
+                                                            <label className="block text-xs text-gray-500 mb-1">ต้นทุน/หน่วย</label>
+                                                            <input
+                                                                type="number"
+                                                                value={item.unitCost}
+                                                                onChange={(e) => updateItem(idx, 'unitCost', parseFloat(e.target.value) || 0)}
+                                                                onFocus={(e) => e.target.select()}
+                                                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-right tabular-nums font-medium bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                                min="0"
+                                                                step="0.01"
+                                                                required
+                                                            />
+                                                        </div>
+                                                        <div className="w-40 lg:w-44 shrink-0">
+                                                            <label className="block text-xs text-amber-600 font-medium mb-1">ส่วนลดรวมรายการ</label>
+                                                            <GrDiscountField
+                                                                variant="item"
+                                                                mode={item.discountMode}
+                                                                value={item.discountInput}
+                                                                baseAmount={lineCalc.lineGross}
+                                                                onModeChange={(m) => updateItem(idx, 'discountMode', m)}
+                                                                onValueChange={(v) => updateItem(idx, 'discountInput', v)}
+                                                            />
+                                                        </div>
+                                                    </>
                                                 )}
-                                                <div className="w-40 lg:w-48 shrink-0">
+                                                <div className="w-36 lg:w-44 shrink-0">
                                                     <label className="block text-xs text-gray-500 mb-1">เข้าคลัง</label>
                                                     <select
                                                         value={item.warehouseId}
@@ -483,14 +538,14 @@ export default function NewGoodsReceivePage() {
                                                     </select>
                                                 </div>
                                                 <button type="button" onClick={() => removeItem(idx)}
-                                                    className="p-2 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg shrink-0 mb-0.5"
+                                                    className="p-2 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg shrink-0 mt-5"
                                                     title="ลบรายการ">
                                                     🗑️
                                                 </button>
                                             </div>
 
                                             {/* Secondary info row: Lot No., วันผลิต, วันหมดอายุ */}
-                                            <div className="flex items-center gap-3 pt-1 border-t border-gray-200/50 text-xs">
+                                            <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-gray-200/50 text-xs">
                                                 <div className="flex items-center gap-1.5 w-40">
                                                     <span className="shrink-0 text-gray-400 font-medium">Lot:</span>
                                                     <input
@@ -521,10 +576,20 @@ export default function NewGoodsReceivePage() {
                                                 </div>
                                                 {user?.role === 'ADMIN' && item.quantity > 0 && item.unitCost > 0 && (
                                                     <div className="ml-auto text-right">
+                                                        {lineCalc.itemDiscount > 0 && (
+                                                            <span className="text-gray-400 line-through mr-1.5 tabular-nums">
+                                                                {formatCurrency(lineCalc.lineGross)}
+                                                            </span>
+                                                        )}
                                                         <span className="text-gray-400">รวม: </span>
-                                                        <span className="font-semibold text-gray-800">
-                                                            {(item.quantity * item.unitCost).toLocaleString('th-TH', { style: 'currency', currency: 'THB' })}
+                                                        <span className="font-semibold text-gray-800 tabular-nums">
+                                                            {formatCurrency(lineCalc.lineAfterItemDiscount)}
                                                         </span>
+                                                        {hasAnyDiscountOnLine && (
+                                                            <span className="ml-2 text-[11px] text-emerald-600 font-medium tabular-nums">
+                                                                (ทุนสุทธิ {formatCurrency(netUnitCost)}/หน่วย)
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 )}
                                             </div>
@@ -577,6 +642,19 @@ export default function NewGoodsReceivePage() {
                                                     </div>
                                                 )}
                                             </div>
+                                            {user?.role === 'ADMIN' && (
+                                                <div>
+                                                    <label className="block text-xs text-amber-600 font-medium mb-1">ส่วนลดรวมรายการ</label>
+                                                    <GrDiscountField
+                                                        variant="item"
+                                                        mode={item.discountMode}
+                                                        value={item.discountInput}
+                                                        baseAmount={lineCalc.lineGross}
+                                                        onModeChange={(m) => updateItem(idx, 'discountMode', m)}
+                                                        onValueChange={(v) => updateItem(idx, 'discountInput', v)}
+                                                    />
+                                                </div>
+                                            )}
                                             <div className="flex items-center gap-2">
                                                 <label className="text-xs text-gray-400 shrink-0">เข้าคลัง:</label>
                                                 <select
@@ -630,11 +708,23 @@ export default function NewGoodsReceivePage() {
                                                 </div>
                                             </div>
                                             {user?.role === 'ADMIN' && item.quantity > 0 && item.unitCost > 0 && (
-                                                <div className="mt-2 pt-2 border-t border-gray-200/50 text-right">
-                                                    <span className="text-xs text-gray-400">รวม: </span>
-                                                    <span className="text-sm font-semibold text-gray-700">
-                                                        {(item.quantity * item.unitCost).toLocaleString('th-TH', { style: 'currency', currency: 'THB' })}
-                                                    </span>
+                                                <div className="mt-2 pt-2 border-t border-gray-200/50 text-right space-y-0.5">
+                                                    <div>
+                                                        {lineCalc.itemDiscount > 0 && (
+                                                            <span className="text-xs text-gray-400 line-through mr-1.5 tabular-nums">
+                                                                {formatCurrency(lineCalc.lineGross)}
+                                                            </span>
+                                                        )}
+                                                        <span className="text-xs text-gray-400">รวม: </span>
+                                                        <span className="text-sm font-semibold text-gray-700 tabular-nums">
+                                                            {formatCurrency(lineCalc.lineAfterItemDiscount)}
+                                                        </span>
+                                                    </div>
+                                                    {hasAnyDiscountOnLine && (
+                                                        <p className="text-[11px] text-emerald-600 font-medium tabular-nums">
+                                                            ทุนสุทธิ {formatCurrency(netUnitCost)}/หน่วย
+                                                        </p>
+                                                    )}
                                                 </div>
                                             )}
                                         </div>
@@ -653,39 +743,14 @@ export default function NewGoodsReceivePage() {
                     {/* Total & Bill Discount */}
                     {user?.role === 'ADMIN' && items.length > 0 && (
                         <div className="mt-4 pt-4 border-t border-gray-100 flex justify-end">
-                            <div className="w-full sm:w-80 space-y-2">
-                                <div className="flex items-center justify-between text-sm text-gray-600">
-                                    <span>ยอดรวมก่อนส่วนลด</span>
-                                    <span className="font-medium tabular-nums">
-                                        {subtotalAmount.toLocaleString('th-TH', { style: 'currency', currency: 'THB' })}
-                                    </span>
-                                </div>
-                                <div className="flex items-center justify-between gap-3">
-                                    <label className="text-sm font-medium text-red-600 shrink-0">ส่วนลดท้ายบิล (บาท)</label>
-                                    <input
-                                        type="number"
-                                        min={0}
-                                        max={subtotalAmount}
-                                        step="0.01"
-                                        value={billDiscount}
-                                        onFocus={e => e.target.select()}
-                                        onChange={e => setBillDiscount(e.target.value)}
-                                        placeholder="0.00"
-                                        className="w-36 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50/40 text-sm text-right font-medium text-red-600 tabular-nums focus:ring-2 focus:ring-red-400 focus:border-transparent outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                    />
-                                </div>
-                                {parsedDiscount > 0 && (
-                                    <p className="text-[11px] text-gray-400 text-right">
-                                        * ระบบจะเฉลี่ยส่วนลดหักต้นทุนสินค้าให้อัตโนมัติเมื่ออนุมัติ
-                                    </p>
-                                )}
-                                <div className="pt-2 border-t border-gray-200 flex items-center justify-between">
-                                    <span className="text-sm font-semibold text-gray-700">มูลค่าสุทธิ</span>
-                                    <span className="text-xl font-bold text-emerald-600 tabular-nums">
-                                        {totalAmount.toLocaleString('th-TH', { style: 'currency', currency: 'THB' })}
-                                    </span>
-                                </div>
-                            </div>
+                            <GrBillSummaryCard
+                                editable
+                                totals={billTotals}
+                                billDiscountMode={billDiscountMode}
+                                billDiscountValue={billDiscount}
+                                onBillDiscountModeChange={setBillDiscountMode}
+                                onBillDiscountValueChange={setBillDiscount}
+                            />
                         </div>
                     )}
                 </div>

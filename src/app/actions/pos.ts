@@ -52,6 +52,17 @@ export async function createSaleFromPOS(data: {
         throw new Error('กรุณาระบุวันครบกำหนดชำระสำหรับเครดิต');
     }
 
+    // Only store cashReceived when there is an actual CASH payment component
+    const cashPaymentTotal = Math.round(
+        data.payments
+            .filter(p => p.method === 'CASH')
+            .reduce((s, p) => s + Number(p.amount || 0), 0) * 100
+    ) / 100;
+    const sanitizedCashReceived =
+        cashPaymentTotal > 0 && data.cashReceived && data.cashReceived >= cashPaymentTotal
+            ? data.cashReceived
+            : null;
+
     // Determine paymentMethod label
     const paymentMethod = data.payments.length === 1
         ? data.payments[0].method
@@ -89,7 +100,7 @@ export async function createSaleFromPOS(data: {
                         creditDueDate: creditPayment?.dueDate ? new Date(creditPayment.dueDate) : null,
                         payments: data.payments as any,
                         notes: data.notes || null,
-                        cashReceived: data.cashReceived || null,
+                        cashReceived: sanitizedCashReceived,
                         createdById: data.userId,
                         shiftId: data.shiftId || null,
                         items: {

@@ -4,7 +4,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { isServerAdmin } from '@/lib/server-auth';
 import { roundQty } from '@/lib/utils';
-import { computeEffectiveGrUnitCost } from '@/lib/stock-cost-queries';
+import { computeEffectiveGrItemUnitCost, computeGrLineTotals } from '@/lib/stock-cost-queries';
 import { getDateRange } from './utils';
 import {
     GR_PRODUCT_ROLLUP_PAGE_SIZE,
@@ -199,6 +199,7 @@ export async function getGoodsReceiveReport(
             receivedDate: true,
             createdAt: true,
             discount: true,
+            discountPercent: true,
             totalAmount: true,
             goodsPaid: true,
             shippingPaid: true,
@@ -213,6 +214,8 @@ export async function getGoodsReceiveReport(
                     id: true,
                     quantity: true,
                     unitCost: true,
+                    itemDiscount: true,
+                    itemDiscountPercent: true,
                     totalCost: true,
                     lotNo: true,
                     product: { select: { id: true, code: true, name: true, unit: true } },
@@ -227,6 +230,8 @@ export async function getGoodsReceiveReport(
     let itemLineCount = 0;
     let totalQuantity = 0;
     let grossAmount = 0;
+    let itemDiscountTotal = 0;
+    let billDiscountTotal = 0;
     let discountAmount = 0;
     let netAmount = 0;
     let paidNetAmount = 0;
@@ -270,6 +275,10 @@ export async function getGoodsReceiveReport(
         const cleanPo = gr.poNumber?.trim() || null;
         const headerNet = Number(gr.totalAmount);
         const headerDiscount = Number(gr.discount);
+        const headerDiscountPercent =
+            gr.discountPercent !== null && gr.discountPercent !== undefined && Number(gr.discountPercent) > 0
+                ? roundMoney(Number(gr.discountPercent))
+                : null;
         const discountRatio = resolveHeaderDiscountRatio(headerNet, headerDiscount);
         const grShipping = Number(gr.shippingCost);
         const grUnloading = Number(gr.unloadingCost);
@@ -281,20 +290,37 @@ export async function getGoodsReceiveReport(
 
         let billMatchedQty = 0;
         let billMatchedGross = 0;
+        let billMatchedItemDiscount = 0;
         let billMatchedNet = 0;
 
         for (const item of gr.items) {
-            const qty = roundQty(item.quantity);
-            const rawUnitCost = Number(item.unitCost);
-            const lineGross = roundMoney(qty * rawUnitCost);
-            const effectiveUnitCost = computeEffectiveGrUnitCost(rawUnitCost, discountRatio);
+            const lineCalc = computeGrLineTotals({
+                quantity: item.quantity,
+                unitCost: item.unitCost,
+                itemDiscount: item.itemDiscount,
+                itemDiscountPercent: item.itemDiscountPercent,
+            });
+            const qty = lineCalc.qty;
+            const rawUnitCost = lineCalc.grossUnitCost;
+            const lineGross = lineCalc.lineGross;
+            const effectiveUnitCost = computeEffectiveGrItemUnitCost(
+                {
+                    quantity: item.quantity,
+                    unitCost: item.unitCost,
+                    itemDiscount: item.itemDiscount,
+                    itemDiscountPercent: item.itemDiscountPercent,
+                },
+                discountRatio
+            );
             const lineNet = roundMoney(qty * effectiveUnitCost);
+            const lineBillDiscountShare = roundMoney(Math.max(0, lineCalc.lineAfterItemDiscount - lineNet));
             const lineDiscountShare = roundMoney(Math.max(0, lineGross - lineNet));
 
             itemLineCount++;
             productIdSet.add(item.product.id);
             billMatchedQty = roundQty(billMatchedQty + qty);
             billMatchedGross += lineGross;
+            billMatchedItemDiscount += lineCalc.itemDiscount;
             billMatchedNet += lineNet;
 
             if (needItems) {
@@ -317,6 +343,9 @@ export async function getGoodsReceiveReport(
                     grossUnitCost: roundMoney(rawUnitCost),
                     netUnitCost: roundMoney(effectiveUnitCost),
                     grossTotal: lineGross,
+                    itemDiscount: lineCalc.itemDiscount,
+                    itemDiscountPercent: lineCalc.itemDiscountPercent,
+                    billDiscountShare: lineBillDiscountShare,
                     discountShare: lineDiscountShare,
                     netTotal: lineNet,
                     goodsPaid: gr.goodsPaid,
@@ -349,19 +378,23 @@ export async function getGoodsReceiveReport(
             }
         }
 
-        // When no item-level filter is active, use exact header totals to avoid 1-satang rounding drift across lines
+        // When no item-level filter is active, use exact header + sum(itemDiscount) totals to avoid 1-satang rounding drift across lines
         const effectiveBillGross = hasItemLevelFilter
             ? roundMoney(billMatchedGross)
-            : roundMoney(headerNet + headerDiscount);
+            : roundMoney(headerNet + headerDiscount + billMatchedItemDiscount);
         const effectiveBillNet = hasItemLevelFilter
             ? roundMoney(billMatchedNet)
             : roundMoney(headerNet);
         const effectiveBillDiscount = hasItemLevelFilter
             ? roundMoney(Math.max(0, effectiveBillGross - effectiveBillNet))
-            : roundMoney(headerDiscount);
+            : roundMoney(headerDiscount + billMatchedItemDiscount);
+        const effectiveItemDiscountTotal = roundMoney(billMatchedItemDiscount);
+        const effectiveHeaderBillDiscount = roundMoney(Math.max(0, effectiveBillDiscount - effectiveItemDiscountTotal));
 
         totalQuantity = roundQty(totalQuantity + billMatchedQty);
         grossAmount = roundMoney(grossAmount + effectiveBillGross);
+        itemDiscountTotal = roundMoney(itemDiscountTotal + effectiveItemDiscountTotal);
+        billDiscountTotal = roundMoney(billDiscountTotal + effectiveHeaderBillDiscount);
         discountAmount = roundMoney(discountAmount + effectiveBillDiscount);
         netAmount = roundMoney(netAmount + effectiveBillNet);
 
@@ -379,6 +412,8 @@ export async function getGoodsReceiveReport(
                 existingVendor.itemLineCount += gr.items.length;
                 existingVendor.totalQuantity = roundQty(existingVendor.totalQuantity + billMatchedQty);
                 existingVendor.grossAmount = roundMoney(existingVendor.grossAmount + effectiveBillGross);
+                existingVendor.itemDiscountTotal = roundMoney(existingVendor.itemDiscountTotal + effectiveItemDiscountTotal);
+                existingVendor.billDiscountTotal = roundMoney(existingVendor.billDiscountTotal + effectiveHeaderBillDiscount);
                 existingVendor.discountAmount = roundMoney(existingVendor.discountAmount + effectiveBillDiscount);
                 existingVendor.netAmount = roundMoney(existingVendor.netAmount + effectiveBillNet);
                 if (gr.goodsPaid) {
@@ -399,6 +434,8 @@ export async function getGoodsReceiveReport(
                     itemLineCount: gr.items.length,
                     totalQuantity: billMatchedQty,
                     grossAmount: effectiveBillGross,
+                    itemDiscountTotal: effectiveItemDiscountTotal,
+                    billDiscountTotal: effectiveHeaderBillDiscount,
                     discountAmount: effectiveBillDiscount,
                     netAmount: effectiveBillNet,
                     paidNetAmount: gr.goodsPaid ? effectiveBillNet : 0,
@@ -432,6 +469,9 @@ export async function getGoodsReceiveReport(
                 totalQuantity: billMatchedQty,
                 itemsPreview,
                 grossAmount: effectiveBillGross,
+                itemDiscountTotal: effectiveItemDiscountTotal,
+                billDiscount: effectiveHeaderBillDiscount,
+                billDiscountPercent: headerDiscountPercent,
                 discountAmount: effectiveBillDiscount,
                 netAmount: effectiveBillNet,
                 shippingCost: roundMoney(grShipping),
@@ -450,6 +490,8 @@ export async function getGoodsReceiveReport(
         distinctProductCount: productIdSet.size,
         totalQuantity,
         grossAmount,
+        itemDiscountTotal,
+        billDiscountTotal,
         discountAmount,
         netAmount,
         paidNetAmount,

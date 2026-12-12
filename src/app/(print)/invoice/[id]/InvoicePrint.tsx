@@ -286,19 +286,31 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
     return (
         <>
             <style jsx global>{`
+                @page {
+                    size: A4 portrait;
+                    margin: 0;
+                }
                 @media print {
                     html, body {
+                        width: 210mm !important;
+                        height: auto !important;
+                        min-height: 0 !important;
                         margin: 0 !important;
                         padding: 0 !important;
                         background: white !important;
                         -webkit-print-color-adjust: exact;
                         print-color-adjust: exact;
                     }
-                    @page {
-                        size: A4 portrait;
-                        margin: 0;
+                    .no-print,
+                    nextjs-portal,
+                    next-route-announcer,
+                    [data-nextjs-toast] {
+                        display: none !important;
                     }
-                    .no-print { display: none !important; }
+                    .invoice-print-root {
+                        margin: 0 !important;
+                        padding: 0 !important;
+                    }
                     .no-border-print {
                         border: none !important;
                         padding: 0 !important;
@@ -308,24 +320,26 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
                     }
                     .invoice-page {
                         width: 210mm !important;
-                        min-height: 294mm !important;
-                        height: 294mm !important;
-                        max-height: 295mm !important;
+                        min-height: 290mm !important;
+                        height: 290mm !important;
+                        max-height: 290mm !important;
                         margin: 0 !important;
                         padding: 8mm 12mm 6mm 12mm !important;
                         box-shadow: none !important;
-                        page-break-after: always !important;
-                        break-after: page !important;
                         box-sizing: border-box !important;
                         position: relative !important;
                         display: flex !important;
                         flex-direction: column !important;
                         justify-content: space-between !important;
                         overflow: hidden !important;
+                        page-break-inside: avoid !important;
+                        break-inside: avoid !important;
+                        page-break-after: auto !important;
+                        break-after: auto !important;
                     }
-                    .invoice-page:last-child {
-                        page-break-after: avoid !important;
-                        break-after: avoid !important;
+                    .invoice-page.invoice-page-break {
+                        page-break-after: always !important;
+                        break-after: page !important;
                     }
                     * {
                         animation: none !important;
@@ -684,10 +698,12 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
             )}
 
             {/* Paginated A4 Pages across Copy Sets (ต้นฉบับ / สำเนา) */}
-            {copyLabels.map((copyLabel) =>
+            <div className="invoice-print-root">
+            {copyLabels.map((copyLabel, copyIdx) =>
                 pages.map((pageItems, pageIdx) => {
                     const isFirstPage = pageIdx === 0;
                     const isLastPage = pageIdx === totalPages - 1;
+                    const isVeryLastSheet = copyIdx === copyLabels.length - 1 && isLastPage;
                     const isOriginal = copyLabel === 'ต้นฉบับ';
                     const copyBadgeStyle: React.CSSProperties = {
                         display: 'inline-block',
@@ -705,7 +721,7 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
                     return (
                         <div
                             key={`${copyLabel}-page-${pageIdx}`}
-                            className="invoice-page"
+                            className={`invoice-page${!isVeryLastSheet ? ' invoice-page-break' : ''}`}
                             style={{
                                 fontFamily: '"Sarabun", "Inter", sans-serif',
                                 fontSize: 12,
@@ -890,6 +906,7 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
                 );
             })
             )}
+            </div>
         </>
     );
 }

@@ -84,9 +84,21 @@ export default function GoodsReceiveBillsView({
                                             {formatCurrency(bill.grossAmount)}
                                         </td>
                                         <td className="py-2.5 px-3 text-right text-amber-600 whitespace-nowrap">
-                                            {bill.discountAmount > 0
-                                                ? `-${formatCurrency(bill.discountAmount)}`
-                                                : '-'}
+                                            {bill.discountAmount > 0 ? (
+                                                <div>
+                                                    <div>-{formatCurrency(bill.discountAmount)}</div>
+                                                    {(bill.itemDiscountTotal > 0 || bill.billDiscountPercent) && (
+                                                        <div className="text-[10px] text-gray-400">
+                                                            {bill.itemDiscountTotal > 0 && `รายสินค้า -${formatCurrency(bill.itemDiscountTotal)}`}
+                                                            {bill.itemDiscountTotal > 0 && bill.billDiscount > 0 && ' · '}
+                                                            {bill.billDiscount > 0 &&
+                                                                `ท้ายบิล -${formatCurrency(bill.billDiscount)}${bill.billDiscountPercent ? ` (${bill.billDiscountPercent}%)` : ''}`}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ) : (
+                                                '-'
+                                            )}
                                         </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-gray-800 whitespace-nowrap">
                                             {formatCurrency(bill.netAmount)}

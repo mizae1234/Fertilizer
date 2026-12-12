@@ -1,22 +1,150 @@
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
-import { formatDateTime } from '@/lib/utils';
-import StatusBadge from '@/components/StatusBadge';
-import { Suspense } from 'react';
-import DateRangeFilter from '@/components/DateRangeFilter';
 import PageHeader from '@/components/PageHeader';
-import Pagination from '@/components/Pagination';
+import { isServerAdmin } from '@/lib/server-auth';
+import ImportBranchTransferButton from './ImportBranchTransferButton';
+import WarehouseTransfersSection from '@/components/transfers/WarehouseTransfersSection';
+import BranchTransfersSection from '@/components/transfers/BranchTransfersSection';
 
-interface Props { searchParams: Promise<{ page?: string; status?: string; from?: string; to?: string }> }
+interface Props {
+    searchParams: Promise<{
+        tab?: string;
+        page?: string;
+        status?: string;
+        direction?: string;
+        search?: string;
+        from?: string;
+        to?: string;
+    }>;
+}
 
 export default async function TransfersPage({ searchParams }: Props) {
     const sp = await searchParams;
+    const isBranchTab = sp.tab === 'branch';
     const page = parseInt(sp.page || '1');
     const status = sp.status || '';
-    const defaultFrom = () => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10); };
-    const from = sp.from || defaultFrom();
+    const direction = sp.direction || '';
+    const search = (sp.search || '').trim();
+    const defaultFrom = () => {
+        const d = new Date();
+        d.setDate(d.getDate() - 7);
+        return d.toISOString().slice(0, 10);
+    };
+    const from = sp.from ?? (search ? '' : defaultFrom());
     const to = sp.to || '';
     const perPage = 10;
+    const adminUser = await isServerAdmin();
+
+    if (isBranchTab) {
+        const btWhere: Record<string, unknown> = { deletedAt: null };
+        if (status) btWhere.status = status;
+        if (direction) btWhere.direction = direction;
+        if (from || to) {
+            btWhere.createdAt = {};
+            if (from) (btWhere.createdAt as Record<string, unknown>).gte = new Date(from);
+            if (to) (btWhere.createdAt as Record<string, unknown>).lte = new Date(to + 'T23:59:59');
+        }
+        if (search) {
+            const tokens = search.split(/\s+/).filter(Boolean);
+            btWhere.AND = tokens.map(tok => ({
+                OR: [
+                    { transferNumber: { contains: tok, mode: 'insensitive' } },
+                    { branchName: { contains: tok, mode: 'insensitive' } },
+                    { sourceTransferNo: { contains: tok, mode: 'insensitive' } },
+                    { notes: { contains: tok, mode: 'insensitive' } },
+                    {
+                        items: {
+                            some: {
+                                product: {
+                                    OR: [
+                                        { name: { contains: tok, mode: 'insensitive' } },
+                                        { code: { contains: tok, mode: 'insensitive' } },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                ],
+            }));
+        }
+
+        const [branchTransfers, total, warehouses, outCostAgg, inCostAgg] = await Promise.all([
+            prisma.branchTransfer.findMany({
+                where: btWhere,
+                include: {
+                    warehouse: { select: { name: true } },
+                    createdBy: { select: { name: true } },
+                    _count: { select: { items: true } },
+                },
+                skip: (page - 1) * perPage,
+                take: perPage,
+                orderBy: { createdAt: 'desc' },
+            }),
+            prisma.branchTransfer.count({ where: btWhere }),
+            prisma.warehouse.findMany({
+                where: { deletedAt: null, isActive: true },
+                select: { id: true, name: true },
+                orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+            }),
+            prisma.branchTransfer.aggregate({
+                where: { ...btWhere, direction: 'OUT', status: 'APPROVED' },
+                _sum: { totalAmount: true },
+            }),
+            prisma.branchTransfer.aggregate({
+                where: { ...btWhere, direction: 'IN', status: 'APPROVED' },
+                _sum: { totalAmount: true },
+            }),
+        ]);
+
+        return (
+            <div className="animate-fade-in">
+                <PageHeader
+                    title="โอนสินค้า"
+                    subtitle="จัดการเอกสารโอนสินค้าระหว่างคลัง และโอนย้ายระหว่างสาขา"
+                    actions={
+                        <div className="flex flex-wrap items-center gap-2">
+                            <ImportBranchTransferButton warehouses={warehouses} isAdmin={adminUser} />
+                            <Link
+                                href="/transfers/branch/new"
+                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-medium text-sm hover:from-indigo-600 hover:to-violet-700 shadow-md shadow-indigo-200"
+                            >
+                                + โอนไปสาขาอื่น
+                            </Link>
+                        </div>
+                    }
+                />
+
+                <div className="flex flex-wrap gap-2 mb-4">
+                    <Link
+                        href="/transfers"
+                        className="px-4 py-2.5 rounded-xl text-sm font-semibold border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 transition-colors"
+                    >
+                        🔄 โอนระหว่างคลัง (ในสาขา)
+                    </Link>
+                    <Link
+                        href="/transfers?tab=branch"
+                        className="px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 text-white shadow-sm"
+                    >
+                        🏢 โอนย้ายต่างสาขา (โอนออก / Import รับเข้า)
+                    </Link>
+                </div>
+
+                <BranchTransfersSection
+                    branchTransfers={branchTransfers}
+                    adminUser={adminUser}
+                    totalOutCost={Number(outCostAgg._sum.totalAmount || 0)}
+                    totalInCost={Number(inCostAgg._sum.totalAmount || 0)}
+                    page={page}
+                    totalPages={Math.ceil(total / perPage)}
+                    status={status}
+                    direction={direction}
+                    search={search}
+                    from={from}
+                    to={to}
+                />
+            </div>
+        );
+    }
 
     const where: Record<string, unknown> = { deletedAt: null };
     if (status) where.status = status;
@@ -43,111 +171,52 @@ export default async function TransfersPage({ searchParams }: Props) {
         prisma.stockTransfer.count({ where }),
     ]);
 
-    const totalPages = Math.ceil(total / perPage);
-
-    const buildUrl = (params: Record<string, string>) => {
-        const p = new URLSearchParams();
-        const vals = { page: String(page), status, from, to, ...params };
-        Object.entries(vals).forEach(([k, v]) => { if (v) p.set(k, v); });
-        return `/transfers?${p.toString()}`;
-    };
-
     return (
         <div className="animate-fade-in">
             <PageHeader
                 title="โอนสินค้า"
-                subtitle="จัดการเอกสารโอนสินค้าระหว่างคลัง"
+                subtitle="จัดการเอกสารโอนสินค้าระหว่างคลัง และโอนย้ายระหว่างสาขา"
                 actions={
-                    <Link href="/transfers/new" className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-medium text-sm hover:from-emerald-600 hover:to-teal-600 shadow-md shadow-emerald-200">
-                        + สร้างใบโอน
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                            href="/transfers?tab=branch"
+                            className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 font-medium text-sm hover:bg-indigo-100 transition-colors"
+                        >
+                            🏢 โอนย้ายต่างสาขา
+                        </Link>
+                        <Link
+                            href="/transfers/new"
+                            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-medium text-sm hover:from-emerald-600 hover:to-teal-600 shadow-md shadow-emerald-200"
+                        >
+                            + สร้างใบโอนคลัง
+                        </Link>
+                    </div>
                 }
             />
 
-            {/* Filters */}
-            <div className="bg-white rounded-xl shadow-md border border-gray-100 p-4 mb-4">
-                <div className="flex flex-wrap items-end gap-3">
-                    <div className="flex flex-wrap gap-2">
-                        {[
-                            { v: '', l: 'ทั้งหมด' },
-                            { v: 'PENDING', l: 'รออนุมัติ' },
-                            { v: 'APPROVED', l: 'อนุมัติแล้ว' },
-                            { v: 'REJECTED', l: 'ปฏิเสธ' },
-                            { v: 'CANCELLED', l: 'ยกเลิกแล้ว' },
-                        ].map(f => (
-                            <Link key={f.v} href={buildUrl({ status: f.v, page: '1' })}
-                                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${status === f.v || (!status && !f.v) ? 'bg-emerald-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-                                {f.l}
-                            </Link>
-                        ))}
-                    </div>
-                    <Suspense fallback={<div className="ml-auto h-9 w-64 bg-gray-100 rounded-lg animate-pulse" />}>
-                        <DateRangeFilter />
-                    </Suspense>
-                </div>
+            <div className="flex flex-wrap gap-2 mb-4">
+                <Link
+                    href="/transfers"
+                    className="px-4 py-2.5 rounded-xl text-sm font-semibold bg-emerald-600 text-white shadow-sm"
+                >
+                    🔄 โอนระหว่างคลัง (ในสาขา)
+                </Link>
+                <Link
+                    href="/transfers?tab=branch"
+                    className="px-4 py-2.5 rounded-xl text-sm font-semibold border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 transition-colors"
+                >
+                    🏢 โอนย้ายต่างสาขา (โอนออก / Import รับเข้า)
+                </Link>
             </div>
 
-            <div className="bg-white rounded-xl shadow-md border border-gray-100 overflow-hidden">
-                <div className="overflow-x-auto">
-                    <table className="w-full">
-                        <thead>
-                            <tr className="bg-gray-50 border-b border-gray-100">
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">เลขที่</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">จาก</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">ไป</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">รายการ</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">สถานะ</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">สร้างโดย</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">วันที่</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-50">
-                            {transfers.length === 0 ? (
-                                <tr><td colSpan={7} className="px-4 py-12 text-center text-gray-400">ไม่พบรายการ</td></tr>
-                            ) : (
-                                transfers.map(tf => {
-                                    const isCancelled = tf.status === 'CANCELLED';
-                                    return (
-                                        <tr key={tf.id} className={`hover:bg-gray-50 ${isCancelled ? 'bg-rose-50/30' : ''}`}>
-                                            <td className="px-4 py-3">
-                                                <Link
-                                                    href={`/transfers/${tf.id}`}
-                                                    className={`text-sm font-medium hover:underline ${isCancelled ? 'line-through text-rose-500' : 'text-emerald-600'}`}
-                                                >
-                                                    {tf.transferNumber}
-                                                </Link>
-                                                {isCancelled && tf.cancelReason && (
-                                                    <p className="text-xs text-rose-500 mt-0.5 truncate max-w-[220px]" title={tf.cancelReason}>
-                                                        เหตุผล: {tf.cancelReason}
-                                                    </p>
-                                                )}
-                                            </td>
-                                            <td className="px-4 py-3 text-sm text-gray-800">{tf.fromWarehouse.name}</td>
-                                            <td className="px-4 py-3 text-sm text-gray-800">{tf.toWarehouse.name}</td>
-                                            <td className="px-4 py-3 text-sm text-gray-600">{tf._count.items} รายการ</td>
-                                            <td className="px-4 py-3">
-                                                <StatusBadge status={tf.status} />
-                                                {isCancelled && tf.cancelledBy?.name && (
-                                                    <p className="text-[11px] text-rose-500 mt-0.5">
-                                                        ยกเลิกโดย {tf.cancelledBy.name}
-                                                        {tf.cancelledAt ? ` (${formatDateTime(tf.cancelledAt)})` : ''}
-                                                    </p>
-                                                )}
-                                            </td>
-                                            <td className="px-4 py-3 text-sm text-gray-600">{tf.createdBy.name}</td>
-                                            <td className="px-4 py-3 text-sm text-gray-500">{formatDateTime(tf.createdAt)}</td>
-                                        </tr>
-                                    );
-                                })
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-
-                {totalPages > 1 && (
-                    <Pagination page={page} totalPages={totalPages} basePath="/transfers" params={{ status, from, to }} />
-                )}
-            </div>
+            <WarehouseTransfersSection
+                transfers={transfers}
+                page={page}
+                totalPages={Math.ceil(total / perPage)}
+                status={status}
+                from={from}
+                to={to}
+            />
         </div>
     );
 }

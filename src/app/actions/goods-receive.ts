@@ -11,7 +11,7 @@ import {
     computeWeightedAvgCost,
     pickLatestReceiveCost,
     computeGrBillTotals,
-    computeEffectiveGrUnitCost,
+    computeEffectiveGrItemUnitCost,
 } from '@/lib/stock-cost-queries';
 
 async function checkGoodsReceiveAccess(isAdminOnly = false) {
@@ -87,11 +87,14 @@ export async function createGoodsReceive(data: {
     notes?: string;
     receivedDate?: string;
     discount?: number;
+    discountPercent?: number | null;
     items: {
         productId: string;
         warehouseId: string;
         quantity: number;
         unitCost: number;
+        itemDiscount?: number;
+        itemDiscountPercent?: number | null;
         lotNo?: string;
         mfgDate?: string | Date | null;
         expDate?: string | Date | null;
@@ -99,7 +102,11 @@ export async function createGoodsReceive(data: {
     userId: string;
 }) {
     await checkGoodsReceiveAccess(false);
-    const { discount, netTotalAmount } = computeGrBillTotals(data.items, data.discount);
+    const { discount, discountPercent, netTotalAmount, lines } = computeGrBillTotals(
+        data.items,
+        data.discount,
+        data.discountPercent
+    );
 
     // Validate user exists
     const user = await prisma.user.findUnique({ where: { id: data.userId } });
@@ -115,18 +122,21 @@ export async function createGoodsReceive(data: {
             vendorId: data.vendorId,
             status: 'PENDING',
             discount,
+            discountPercent,
             totalAmount: netTotalAmount,
             notes: data.notes,
             createdById: data.userId,
             items: {
-                create: data.items.map((item) => {
-                    const qty = roundQty(item.quantity);
+                create: data.items.map((item, idx) => {
+                    const line = lines[idx];
                     return {
                         productId: item.productId,
                         warehouseId: item.warehouseId,
-                        quantity: qty,
-                        unitCost: item.unitCost,
-                        totalCost: Math.round(qty * item.unitCost * 100) / 100,
+                        quantity: line.qty,
+                        unitCost: line.grossUnitCost,
+                        itemDiscount: line.itemDiscount,
+                        itemDiscountPercent: line.itemDiscountPercent,
+                        totalCost: line.lineAfterItemDiscount,
                         lotNo: item.lotNo || null,
                         mfgDate: item.mfgDate ? new Date(item.mfgDate) : null,
                         expDate: item.expDate ? new Date(item.expDate) : null,
@@ -146,11 +156,14 @@ export async function updateGoodsReceive(id: string, data: {
     notes?: string;
     receivedDate?: string;
     discount?: number;
+    discountPercent?: number | null;
     items: {
         productId: string;
         warehouseId: string;
         quantity: number;
         unitCost: number;
+        itemDiscount?: number;
+        itemDiscountPercent?: number | null;
         lotNo?: string;
         mfgDate?: string | Date | null;
         expDate?: string | Date | null;
@@ -162,9 +175,15 @@ export async function updateGoodsReceive(id: string, data: {
         throw new Error('ไม่สามารถแก้ไขรายการที่ไม่ใช่สถานะรออนุมัติ');
     }
 
-    const { discount, netTotalAmount } = computeGrBillTotals(
+    const resolvedRawDiscount = data.discount !== undefined ? data.discount : existing.discount;
+    const resolvedRawDiscountPercent = data.discountPercent !== undefined
+        ? data.discountPercent
+        : (data.discount !== undefined ? null : existing.discountPercent);
+
+    const { discount, discountPercent, netTotalAmount, lines } = computeGrBillTotals(
         data.items,
-        data.discount !== undefined ? data.discount : existing.discount
+        resolvedRawDiscount,
+        resolvedRawDiscountPercent
     );
 
     await prisma.$transaction(async (tx) => {
@@ -180,16 +199,19 @@ export async function updateGoodsReceive(id: string, data: {
                 receivedDate: data.receivedDate ? new Date(data.receivedDate) : existing.receivedDate,
                 notes: data.notes || null,
                 discount,
+                discountPercent,
                 totalAmount: netTotalAmount,
                 items: {
-                    create: data.items.map((item) => {
-                        const qty = roundQty(item.quantity);
+                    create: data.items.map((item, idx) => {
+                        const line = lines[idx];
                         return {
                             productId: item.productId,
                             warehouseId: item.warehouseId,
-                            quantity: qty,
-                            unitCost: item.unitCost,
-                            totalCost: Math.round(qty * item.unitCost * 100) / 100,
+                            quantity: line.qty,
+                            unitCost: line.grossUnitCost,
+                            itemDiscount: line.itemDiscount,
+                            itemDiscountPercent: line.itemDiscountPercent,
+                            totalCost: line.lineAfterItemDiscount,
                             lotNo: item.lotNo || null,
                             mfgDate: item.mfgDate ? new Date(item.mfgDate) : null,
                             expDate: item.expDate ? new Date(item.expDate) : null,
@@ -266,7 +288,11 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
         });
         const productMap = Object.fromEntries(products.map(p => [p.id, p]));
 
-        const { discount: billDiscount, discountRatio } = computeGrBillTotals(gr.items, gr.discount);
+        const { discount: billDiscount, discountRatio } = computeGrBillTotals(
+            gr.items,
+            gr.discount,
+            gr.discountPercent
+        );
 
         // Run stock updates + transaction creates sequentially so duplicate products in the same GR accumulate accurately
         for (const item of gr.items) {
@@ -280,8 +306,17 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
             });
 
             const newQty = roundQty(item.quantity);
-            const effectiveCost = computeEffectiveGrUnitCost(item.unitCost, discountRatio);
+            const effectiveCost = computeEffectiveGrItemUnitCost(item, discountRatio);
             const roundedEffectiveCost = Math.round(effectiveCost * 100) / 100;
+            const itemDisc = Number(item.itemDiscount || 0);
+            const txDiscountSuffix =
+                itemDisc > 0 && billDiscount > 0
+                    ? ' (หักส่วนลดรายสินค้าและส่วนลดท้ายบิลเฉลี่ยแล้ว)'
+                    : itemDisc > 0
+                        ? ' (หักส่วนลดรายสินค้าแล้ว)'
+                        : billDiscount > 0
+                            ? ' (หักส่วนลดท้ายบิลเฉลี่ยแล้ว)'
+                            : '';
 
             if (existing) {
                 const oldQty = existing.quantity;
@@ -323,9 +358,7 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
                     reference: gr.grNumber,
                     lotNo: item.lotNo || null,
                     userId: dbAdmin.id,
-                    notes: billDiscount > 0
-                        ? `รับสินค้าจาก GR ${gr.grNumber} (หักส่วนลดท้ายบิลเฉลี่ยแล้ว)`
-                        : `รับสินค้าจาก GR ${gr.grNumber}`,
+                    notes: `รับสินค้าจาก GR ${gr.grNumber}${txDiscountSuffix}`,
                 },
             });
 
@@ -355,20 +388,26 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
             const oldCost = Number(prod.cost);
             const totalNewQty = roundQty(grItemsForProduct.reduce((s, i) => s + roundQty(i.quantity), 0));
             const totalNewValue = grItemsForProduct.reduce(
-                (s, i) => s + roundQty(i.quantity) * computeEffectiveGrUnitCost(i.unitCost, discountRatio),
+                (s, i) => s + roundQty(i.quantity) * computeEffectiveGrItemUnitCost(i, discountRatio),
                 0
             );
             const blendedNewCost = totalNewQty > 0 ? totalNewValue / totalNewQty : 0;
 
             // For LAST / MANUAL when a GR has both a paid line and a 0-cost freebie line, prefer the last positive-cost line
-            const nonZeroItems = grItemsForProduct.filter(i => Number(i.unitCost) > 0);
+            const nonZeroItems = grItemsForProduct.filter(i => computeEffectiveGrItemUnitCost(i, discountRatio) > 0);
             const representativeCostItem = nonZeroItems.length > 0
                 ? nonZeroItems[nonZeroItems.length - 1]
                 : grItemsForProduct[grItemsForProduct.length - 1];
             const representativeNetCost = Math.round(
-                computeEffectiveGrUnitCost(representativeCostItem.unitCost, discountRatio) * 100
+                computeEffectiveGrItemUnitCost(representativeCostItem, discountRatio) * 100
             ) / 100;
-            const discountNote = billDiscount > 0 ? ` [หักส่วนลดท้ายบิล ฿${billDiscount}]` : '';
+            const productItemDisc = Math.round(
+                grItemsForProduct.reduce((s, i) => s + Number(i.itemDiscount || 0), 0) * 100
+            ) / 100;
+            const discountParts: string[] = [];
+            if (productItemDisc > 0) discountParts.push(`ลดรายสินค้า ฿${productItemDisc}`);
+            if (billDiscount > 0) discountParts.push(`หักส่วนลดท้ายบิล ฿${billDiscount}`);
+            const discountNote = discountParts.length > 0 ? ` [${discountParts.join(', ')}]` : '';
 
             if (method === 'AVG') {
                 // Get total current stock across all warehouses for this product
@@ -515,7 +554,11 @@ export async function cancelGoodsReceive(id: string, reason: string) {
         ]);
         const productMap = Object.fromEntries(products.map(p => [p.id, p]));
 
-        const { discountRatio: cancelDiscountRatio } = computeGrBillTotals(gr.items, gr.discount);
+        const { discountRatio: cancelDiscountRatio } = computeGrBillTotals(
+            gr.items,
+            gr.discount,
+            gr.discountPercent
+        );
 
         // Group stock deductions by (productId, warehouseId) so multi-line items in the same GR deduct atomically
         const whGroups = new Map<
@@ -525,7 +568,7 @@ export async function cancelGoodsReceive(id: string, reason: string) {
         for (const item of gr.items) {
             const key = `${item.productId}_${item.warehouseId}`;
             const itemQty = roundQty(item.quantity);
-            const itemValue = itemQty * computeEffectiveGrUnitCost(item.unitCost, cancelDiscountRatio);
+            const itemValue = itemQty * computeEffectiveGrItemUnitCost(item, cancelDiscountRatio);
             const group = whGroups.get(key);
             if (group) {
                 group.deductQty = roundQty(group.deductQty + itemQty);
@@ -604,7 +647,7 @@ export async function cancelGoodsReceive(id: string, reason: string) {
         // 2) Record 1:1 GOODS_RECEIVE_CANCEL StockTransaction per GR item line
         for (const item of gr.items) {
             const qtyToDeduct = roundQty(item.quantity);
-            const roundedNetCost = Math.round(computeEffectiveGrUnitCost(item.unitCost, cancelDiscountRatio) * 100) / 100;
+            const roundedNetCost = Math.round(computeEffectiveGrItemUnitCost(item, cancelDiscountRatio) * 100) / 100;
             await tx.stockTransaction.create({
                 data: {
                     productId: item.productId,
@@ -632,7 +675,7 @@ export async function cancelGoodsReceive(id: string, reason: string) {
                 cancelledItemsForProduct.reduce((s, i) => s + roundQty(i.quantity), 0)
             );
             const totalCancelledValue = cancelledItemsForProduct.reduce(
-                (s, i) => s + roundQty(i.quantity) * computeEffectiveGrUnitCost(i.unitCost, cancelDiscountRatio),
+                (s, i) => s + roundQty(i.quantity) * computeEffectiveGrItemUnitCost(i, cancelDiscountRatio),
                 0
             );
 

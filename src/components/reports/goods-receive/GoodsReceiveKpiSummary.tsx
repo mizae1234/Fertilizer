@@ -26,15 +26,20 @@ export default function GoodsReceiveKpiSummary({ summary }: GoodsReceiveKpiSumma
                 </p>
             </div>
 
-            {/* 2. Gross & Bill Discount */}
+            {/* 2. Gross & Combined Discount */}
             <div className="bg-white rounded-xl border border-gray-100 shadow-xs p-4">
                 <p className="text-gray-400 text-xs">ยอดค่าสินค้าก่อนลด</p>
                 <p className="text-lg font-bold text-gray-800 mt-1">
                     {formatCurrency(summary.grossAmount)}
                 </p>
                 <p className="text-xs mt-1.5 text-amber-600 font-medium">
-                    ส่วนลดท้ายบิลรวม: -{formatCurrency(summary.discountAmount)}
+                    ส่วนลดรวม: -{formatCurrency(summary.discountAmount)}
                 </p>
+                {(summary.itemDiscountTotal > 0 || summary.billDiscountTotal > 0) && (
+                    <p className="text-[11px] text-gray-400 mt-0.5">
+                        รายสินค้า -{formatCurrency(summary.itemDiscountTotal)} · ท้ายบิล -{formatCurrency(summary.billDiscountTotal)}
+                    </p>
+                )}
             </div>
 
             {/* 3. Net Purchase Amount & Payment Breakdown */}

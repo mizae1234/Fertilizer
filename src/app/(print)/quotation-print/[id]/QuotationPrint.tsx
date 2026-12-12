@@ -98,23 +98,29 @@ export default function QuotationPrint({ quotation, template, shopInfo }: { quot
     return (
         <>
             <style jsx global>{`
+                @page { size: A4 portrait; margin: 0; }
                 @media print {
-                    html, body { margin: 0 !important; padding: 0 !important; background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-                    @page { size: A4; margin: 0; }
-                    .no-print { display: none !important; }
+                    html, body { width: 210mm !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                    .no-print, nextjs-portal, next-route-announcer, [data-nextjs-toast] { display: none !important; }
+                    .qt-print-root { margin: 0 !important; padding: 0 !important; }
                     .qt-page {
                         width: 210mm !important;
-                        min-height: 294mm !important;
+                        min-height: 290mm !important;
+                        height: 290mm !important;
+                        max-height: 290mm !important;
                         margin: 0 !important;
                         box-shadow: none !important;
                         padding: 15mm !important;
                         box-sizing: border-box !important;
+                        overflow: hidden !important;
+                        page-break-inside: avoid !important;
+                        break-inside: avoid !important;
+                        page-break-after: auto !important;
+                        break-after: auto !important;
+                    }
+                    .qt-page.qt-page-break {
                         page-break-after: always !important;
                         break-after: page !important;
-                    }
-                    .qt-page:last-child {
-                        page-break-after: avoid !important;
-                        break-after: avoid !important;
                     }
                     * { animation: none !important; transition: none !important; }
                 }
@@ -160,10 +166,12 @@ export default function QuotationPrint({ quotation, template, shopInfo }: { quot
                 </button>
             </div>
 
-            {copyLabels.map((copyLabel) => {
+            <div className="qt-print-root">
+            {copyLabels.map((copyLabel, copyIdx) => {
                 const isOriginal = copyLabel === 'ต้นฉบับ';
+                const isVeryLastSheet = copyIdx === copyLabels.length - 1;
                 return (
-            <div key={copyLabel} className="qt-page" style={{
+            <div key={copyLabel} className={`qt-page${!isVeryLastSheet ? ' qt-page-break' : ''}`} style={{
                 width: '210mm', minHeight: '297mm', margin: '20px auto', background: '#fff',
                 padding: '15mm', fontFamily: '"Sarabun", "Inter", sans-serif', fontSize: 13,
                 color: '#222', lineHeight: 1.6,
@@ -325,6 +333,7 @@ export default function QuotationPrint({ quotation, template, shopInfo }: { quot
             </div>
                 );
             })}
+            </div>
         </>
     );
 }

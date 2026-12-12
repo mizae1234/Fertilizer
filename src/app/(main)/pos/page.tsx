@@ -124,6 +124,13 @@ function PaymentModal({ total, loading, onConfirm, onClose, defaultPrintType, al
     const remaining = isFreeOrder ? 0 : total - paid;
     const hasCash = !isFreeOrder && lines.some(l => l.method === 'CASH' && l.amount > 0);
     const cashTotal = isFreeOrder ? 0 : lines.filter(l => l.method === 'CASH').reduce((s, l) => s + (l.amount || 0), 0);
+
+    // Clear stale cashReceived whenever there is no CASH payment line
+    useEffect(() => {
+        if (!hasCash && cashReceived !== 0) {
+            setCashReceived(0);
+        }
+    }, [hasCash, cashReceived]);
     const cashReceivedValid = !hasCash || (typeof cashReceived === 'number' && cashReceived >= cashTotal);
     const isValid = isFreeOrder || (
         Math.abs(remaining) < 0.01 &&
@@ -172,7 +179,10 @@ function PaymentModal({ total, loading, onConfirm, onClose, defaultPrintType, al
             ...(l.method === 'TRANSFER' && l.bankAccountId ? { bankAccountId: l.bankAccountId } : {}),
             ...(l.method === 'CHEQUE' && l.chequeNo ? { chequeNo: l.chequeNo } : {}),
         }));
-        const cashVal = typeof cashReceived === 'number' && cashReceived > 0 ? cashReceived : undefined;
+        const cashVal =
+            hasCash && typeof cashReceived === 'number' && cashReceived >= cashTotal && cashReceived > 0
+                ? cashReceived
+                : undefined;
         onConfirm(payments, printType, cashVal, printType === 'invoice' ? invoiceTitle : undefined);
     };
 

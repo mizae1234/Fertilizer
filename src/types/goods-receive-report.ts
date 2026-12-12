@@ -39,6 +39,8 @@ export interface GoodsReceiveKpiSummary {
     distinctProductCount: number;
     totalQuantity: number;
     grossAmount: number;
+    itemDiscountTotal: number;
+    billDiscountTotal: number;
     discountAmount: number;
     netAmount: number;
     paidNetAmount: number;
@@ -68,6 +70,9 @@ export interface GrReportItemRow {
     grossUnitCost: number;
     netUnitCost: number;
     grossTotal: number;
+    itemDiscount: number;
+    itemDiscountPercent: number | null;
+    billDiscountShare: number;
     discountShare: number;
     netTotal: number;
     goodsPaid: boolean;
@@ -97,6 +102,8 @@ export interface GrVendorSummaryRow {
     itemLineCount: number;
     totalQuantity: number;
     grossAmount: number;
+    itemDiscountTotal: number;
+    billDiscountTotal: number;
     discountAmount: number;
     netAmount: number;
     paidNetAmount: number;
@@ -119,6 +126,9 @@ export interface GrBillSummaryRow {
     totalQuantity: number;
     itemsPreview: string;
     grossAmount: number;
+    itemDiscountTotal: number;
+    billDiscount: number;
+    billDiscountPercent: number | null;
     discountAmount: number;
     netAmount: number;
     shippingCost: number;

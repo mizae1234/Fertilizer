@@ -123,13 +123,21 @@ body {
 /* ═══ Print Styles ═══ */
 @media print {
 
-  /* Hide sidebar, mobile header, and any no-print elements */
+  /* Hide sidebar, mobile header, Next.js portals, and any no-print elements */
   aside,
-  .no-print {
+  .no-print,
+  nextjs-portal,
+  next-route-announcer,
+  [data-nextjs-toast] {
     display: none !important;
     width: 0 !important;
     height: 0 !important;
     overflow: hidden !important;
+  }
+
+  /* Prevent min-h-screen layout wrappers from forcing extra trailing height */
+  .min-h-screen {
+    min-height: 0 !important;
   }
 
   /* Hide mobile top bar */
@@ -147,10 +155,13 @@ body {
   }
 
   /* Reset body and root */
+  html,
   body {
     background: white !important;
     margin: 0 !important;
     padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }

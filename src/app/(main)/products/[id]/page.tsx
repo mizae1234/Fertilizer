@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { updateProductCost } from '@/app/actions/products';
+import { computeEffectiveGrItemUnitCost } from '@/lib/gr-discount-math';
 import { formatCurrency, formatDate, formatDateTime, roundQty } from '@/lib/utils';
 import AlertModal from '@/components/AlertModal';
 import { useUser } from '@/hooks/useUser';
@@ -65,6 +66,8 @@ interface ProductGoodsReceiveItem {
     goodsReceiveId: string;
     quantity: number;
     unitCost: number | string;
+    itemDiscount?: number | string;
+    itemDiscountPercent?: number | string | null;
     totalCost: number | string;
     lotNo: string | null;
     mfgDate: string | null;
@@ -74,6 +77,9 @@ interface ProductGoodsReceiveItem {
         grNumber: string;
         receivedDate: string;
         status: string;
+        discount?: number | string;
+        discountPercent?: number | string | null;
+        totalAmount?: number | string;
         notes: string | null;
         cancelReason?: string | null;
         cancelledAt?: string | null;
@@ -142,6 +148,9 @@ const txTypeLabels: Record<string, { label: string; color: string; icon: string 
     ADJUSTMENT: { label: 'ปรับ', color: 'text-gray-700 bg-gray-50', icon: '🔧' },
     FACTORY_RETURN: { label: 'เคลมคืน', color: 'text-red-700 bg-red-50', icon: '🔙' },
     WITHDRAWAL: { label: 'เบิกจ่าย', color: 'text-violet-700 bg-violet-50', icon: '📤' },
+    BRANCH_TRANSFER_OUT: { label: 'โอนไปสาขาอื่น', color: 'text-indigo-700 bg-indigo-50', icon: '🏢' },
+    BRANCH_TRANSFER_IN: { label: 'รับโอนต่างสาขา', color: 'text-teal-700 bg-teal-50', icon: '📥' },
+    BRANCH_TRANSFER_CANCEL: { label: 'ยกเลิกโอนสาขา', color: 'text-rose-700 bg-rose-50', icon: '↩️' },
 };
 
 export default function ProductDetailPage() {
@@ -1376,11 +1385,27 @@ export default function ProductDetailPage() {
                                                         <td className={`px-4 py-3 text-right font-semibold whitespace-nowrap ${isVoided ? 'text-gray-400 line-through' : 'text-gray-800'}`}>
                                                             +{item.quantity.toLocaleString()} {product.unit}
                                                         </td>
-                                                        {user?.role === 'ADMIN' && (
-                                                            <td className={`px-4 py-3 text-right whitespace-nowrap ${isVoided ? 'text-gray-400 line-through' : 'text-gray-600'}`}>
-                                                                {formatCurrency(Number(item.unitCost))}
-                                                            </td>
-                                                        )}
+                                                        {user?.role === 'ADMIN' && (() => {
+                                                            const rawUnit = Number(item.unitCost);
+                                                            const headerNet = Number(item.goodsReceive.totalAmount ?? 0);
+                                                            const headerDisc = Number(item.goodsReceive.discount ?? 0);
+                                                            const discRatio =
+                                                                headerDisc > 0 && headerNet + headerDisc > 0
+                                                                    ? Math.max(0, Math.min(1, headerNet / (headerNet + headerDisc)))
+                                                                    : 1;
+                                                            const netUnit = computeEffectiveGrItemUnitCost(item, discRatio);
+                                                            const hasDisc = Math.round(netUnit * 100) < Math.round(rawUnit * 100);
+                                                            return (
+                                                                <td className={`px-4 py-3 text-right whitespace-nowrap ${isVoided ? 'text-gray-400 line-through' : 'text-gray-600'}`}>
+                                                                    <div>{formatCurrency(rawUnit)}</div>
+                                                                    {hasDisc && (
+                                                                        <div className="text-[11px] text-emerald-600 font-medium">
+                                                                            สุทธิ {formatCurrency(netUnit)}
+                                                                        </div>
+                                                                    )}
+                                                                </td>
+                                                            );
+                                                        })()}
                                                         <td className="px-4 py-3 whitespace-nowrap">
                                                             {item.lotNo ? (
                                                                 <span className="font-mono text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-800 border border-gray-200">
@@ -1497,6 +1522,27 @@ export default function ProductDetailPage() {
                                                     <span>🏢 {item.goodsReceive.vendor?.name || '-'}</span>
                                                     <span>📦 {item.warehouse?.name}</span>
                                                 </div>
+                                                {user?.role === 'ADMIN' && (() => {
+                                                    const rawUnit = Number(item.unitCost);
+                                                    const headerNet = Number(item.goodsReceive.totalAmount ?? 0);
+                                                    const headerDisc = Number(item.goodsReceive.discount ?? 0);
+                                                    const discRatio =
+                                                        headerDisc > 0 && headerNet + headerDisc > 0
+                                                            ? Math.max(0, Math.min(1, headerNet / (headerNet + headerDisc)))
+                                                            : 1;
+                                                    const netUnit = computeEffectiveGrItemUnitCost(item, discRatio);
+                                                    const hasDisc = Math.round(netUnit * 100) < Math.round(rawUnit * 100);
+                                                    return (
+                                                        <div className="text-xs flex justify-between items-center text-gray-600">
+                                                            <span>ต้นทุน/หน่วย: {formatCurrency(rawUnit)}</span>
+                                                            {hasDisc && (
+                                                                <span className="text-[11px] font-medium text-emerald-600">
+                                                                    สุทธิ {formatCurrency(netUnit)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                                 <div className="grid grid-cols-2 gap-2 pt-1 border-t border-gray-100 text-xs">
                                                     <div>
                                                         <span className="text-gray-400">เลขล็อต: </span>

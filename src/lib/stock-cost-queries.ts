@@ -1,5 +1,25 @@
 import type { Prisma } from '@/generated/prisma/client';
-import { roundQty } from '@/lib/utils';
+import {
+    computeGrLineTotals,
+    computeGrBillTotals,
+    computeEffectiveGrUnitCost,
+    computeEffectiveGrItemUnitCost,
+    type DiscountMode,
+    type GrDiscountLineInput,
+    type ComputedGrLineTotals,
+    type ComputedGrBillTotals,
+} from '@/lib/gr-discount-math';
+
+export {
+    computeGrLineTotals,
+    computeGrBillTotals,
+    computeEffectiveGrUnitCost,
+    computeEffectiveGrItemUnitCost,
+    type DiscountMode,
+    type GrDiscountLineInput,
+    type ComputedGrLineTotals,
+    type ComputedGrBillTotals,
+};
 
 type DbWithGoodsReceive = {
     goodsReceive: {
@@ -8,31 +28,48 @@ type DbWithGoodsReceive = {
             select: { grNumber: true };
         }) => Promise<{ grNumber: string }[]>;
     };
+    branchTransfer?: {
+        findMany: (args: {
+            where: Prisma.BranchTransferWhereInput;
+            select: { transferNumber: true };
+        }) => Promise<{ transferNumber: string }[]>;
+    };
 };
 
 /**
- * Fetch unique `grNumber` references of all CANCELLED Goods Receives
- * involving any of the given `productIds`.
+ * Fetch unique `grNumber` / `transferNumber` references of all CANCELLED Goods Receives
+ * and CANCELLED incoming Branch Transfers involving any of the given `productIds`.
  */
 export async function getCancelledGrNumbers(
     db: DbWithGoodsReceive,
     productIds: string[]
 ): Promise<string[]> {
     if (productIds.length === 0) return [];
-    const cancelledGrs = await db.goodsReceive.findMany({
-        where: {
-            status: 'CANCELLED',
-            items: { some: { productId: { in: productIds } } },
-        },
-        select: { grNumber: true },
-    });
-    return cancelledGrs.map(g => g.grNumber);
+    const [cancelledGrs, cancelledBts] = await Promise.all([
+        db.goodsReceive.findMany({
+            where: {
+                status: 'CANCELLED',
+                items: { some: { productId: { in: productIds } } },
+            },
+            select: { grNumber: true },
+        }),
+        db.branchTransfer
+            ? db.branchTransfer.findMany({
+                  where: {
+                      status: 'CANCELLED',
+                      items: { some: { productId: { in: productIds } } },
+                  },
+                  select: { transferNumber: true },
+              })
+            : Promise.resolve([]),
+    ]);
+    return [...cancelledGrs.map(g => g.grNumber), ...cancelledBts.map(b => b.transferNumber)];
 }
 
 /**
  * Build a Prisma `StockTransactionWhereInput` for active (non-cancelled)
- * positive `GOODS_RECEIVE` rows. Preserves initial stock imports where
- * `reference` is `null` while excluding cancelled GR references.
+ * positive `GOODS_RECEIVE` / `BRANCH_TRANSFER_IN` rows. Preserves initial stock imports where
+ * `reference` is `null` while excluding cancelled references.
  */
 export function buildActiveReceiveTxWhere(params: {
     productId: string;
@@ -43,7 +80,7 @@ export function buildActiveReceiveTxWhere(params: {
     return {
         productId,
         ...(warehouseId ? { warehouseId } : {}),
-        type: 'GOODS_RECEIVE',
+        type: { in: ['GOODS_RECEIVE', 'BRANCH_TRANSFER_IN'] },
         quantity: { gt: 0 },
         ...(cancelledRefs.length > 0
             ? {
@@ -59,6 +96,8 @@ export function buildActiveReceiveTxWhere(params: {
 export interface CostSample {
     quantity: number;
     unitCost: number | Prisma.Decimal | string;
+    itemDiscount?: number | Prisma.Decimal | string | null;
+    itemDiscountPercent?: number | Prisma.Decimal | string | null;
 }
 
 /**
@@ -94,39 +133,5 @@ export function pickLatestReceiveCost(
         }
     }
     return Math.round(Number(latest.unitCost) * 100) / 100;
-}
-
-/**
- * Compute Goods Receive subtotal, clamped bill-level discount, net totalAmount,
- * and the proportional net cost multiplier (`(subtotal - discount) / subtotal`).
- */
-export function computeGrBillTotals(
-    items: CostSample[],
-    rawDiscount?: number | Prisma.Decimal | string | null
-): {
-    subtotal: number;
-    discount: number;
-    netTotalAmount: number;
-    discountRatio: number;
-} {
-    const subtotal = Math.round(
-        items.reduce((sum, item) => sum + roundQty(Number(item.quantity)) * Number(item.unitCost), 0) * 100
-    ) / 100;
-    const parsedDiscount = Math.round((Number(rawDiscount) || 0) * 100) / 100;
-    const discount = Math.min(subtotal, Math.max(0, parsedDiscount));
-    const netTotalAmount = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
-    const discountRatio = subtotal > 0 && discount > 0 ? (subtotal - discount) / subtotal : 1;
-
-    return { subtotal, discount, netTotalAmount, discountRatio };
-}
-
-/**
- * Compute proportional effective unit cost after deducting bill-level GR discount.
- */
-export function computeEffectiveGrUnitCost(
-    rawUnitCost: number | Prisma.Decimal | string,
-    discountRatio: number
-): number {
-    return Number(rawUnitCost) * discountRatio;
 }
 

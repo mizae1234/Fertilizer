@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const rawSearch = searchParams.get('search') || '';
+    const groupFilter = searchParams.get('group') || '';
     const tokens = parseCustomerSearchTokens(rawSearch);
 
     const tokenConditions = tokens.map(token => {
@@ -24,6 +25,7 @@ export async function GET(request: Request) {
         where: {
             deletedAt: null,
             ...(tokenConditions.length > 0 ? { AND: tokenConditions } : {}),
+            ...(groupFilter ? { customerGroupId: groupFilter } : {}),
         },
         include: {
             customerGroup: { select: { name: true, id: true } },
@@ -36,7 +38,10 @@ export async function GET(request: Request) {
     // or formatted phone numbers with dashes/spaces, normalize in memory so copy-paste ALWAYS matches.
     if (tokens.length > 0 && customers.length === 0) {
         const allCustomers = await prisma.customer.findMany({
-            where: { deletedAt: null },
+            where: {
+                deletedAt: null,
+                ...(groupFilter ? { customerGroupId: groupFilter } : {}),
+            },
             include: {
                 customerGroup: { select: { name: true, id: true } },
             },

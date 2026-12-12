@@ -9,13 +9,14 @@ import { deleteCustomer } from '@/app/actions/customers';
 import { parseCustomerSearchTokens } from '@/lib/utils';
 
 interface Props {
-    searchParams: Promise<{ page?: string; search?: string }>;
+    searchParams: Promise<{ page?: string; search?: string; group?: string }>;
 }
 
 export default async function CustomersPage({ searchParams }: Props) {
     const sp = await searchParams;
     const page = parseInt(sp.page || '1');
     const search = sp.search || '';
+    const groupFilter = sp.group || '';
     const tokens = parseCustomerSearchTokens(search);
     const perPage = 10;
 
@@ -35,9 +36,10 @@ export default async function CustomersPage({ searchParams }: Props) {
                 }),
             }
             : {}),
+        ...(groupFilter ? { customerGroupId: groupFilter } : {}),
     };
 
-    const [customers, total] = await Promise.all([
+    const [customers, total, customerGroups] = await Promise.all([
         prisma.customer.findMany({
             where,
             include: { customerGroup: { select: { name: true } } },
@@ -46,6 +48,10 @@ export default async function CustomersPage({ searchParams }: Props) {
             orderBy: { createdAt: 'desc' },
         }),
         prisma.customer.count({ where }),
+        prisma.customerGroup.findMany({
+            select: { id: true, name: true },
+            orderBy: { name: 'asc' },
+        }),
     ]);
 
     const totalPages = Math.ceil(total / perPage);
@@ -63,7 +69,7 @@ export default async function CustomersPage({ searchParams }: Props) {
             />
 
             <Suspense fallback={<div className="mb-4 h-11 bg-gray-100 rounded-xl animate-pulse" />}>
-                <CustomerFilter />
+                <CustomerFilter customerGroups={customerGroups} />
             </Suspense>
 
             <div className="bg-white rounded-xl shadow-md border border-gray-100 overflow-hidden">
@@ -107,7 +113,15 @@ export default async function CustomersPage({ searchParams }: Props) {
                 </table>
 
                 {totalPages > 1 && (
-                    <Pagination page={page} totalPages={totalPages} basePath="/customers" params={{ search }} />
+                    <Pagination
+                        page={page}
+                        totalPages={totalPages}
+                        basePath="/customers"
+                        params={{
+                            ...(search ? { search } : {}),
+                            ...(groupFilter ? { group: groupFilter } : {}),
+                        }}
+                    />
                 )}
             </div>
         </div>

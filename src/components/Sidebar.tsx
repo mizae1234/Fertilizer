@@ -72,8 +72,9 @@ export default function Sidebar({ onCollapsedChange }: { onCollapsedChange?: (co
     const filteredMenuGroups = MENU_GROUPS.map(group => ({
         ...group,
         items: group.items.filter(item => {
-            // null = all access (admin)
-            if (user?.allowedMenus === null) return true;
+            // Admin or null allowedMenus = all access
+            if (isAdmin || user?.allowedMenus === null) return true;
+            if (item.href === '/point-rewards' && user?.allowedMenus?.includes('/customers')) return true;
             return user?.allowedMenus?.includes(item.href);
         }),
     })).filter(group => group.items.length > 0);

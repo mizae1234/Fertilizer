@@ -222,8 +222,15 @@ export default function TransferDetailPage() {
                     </h1>
                     <p className="text-sm text-gray-500 mt-1">เอกสารโอนสินค้าระหว่างคลัง</p>
                 </div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                     <StatusBadge status={transfer.status} className="text-sm px-3 py-1.5" />
+                    <button
+                        type="button"
+                        onClick={() => window.open(`/transfer-print/${transfer.id}`, '_blank')}
+                        className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 font-medium text-sm transition-colors inline-flex items-center gap-1.5"
+                    >
+                        🖨️ พิมพ์ใบโอน
+                    </button>
                     {transfer.status === 'APPROVED' && isAdmin && (
                         <button
                             type="button"
