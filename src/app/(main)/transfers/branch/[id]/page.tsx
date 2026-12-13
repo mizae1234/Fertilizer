@@ -6,7 +6,9 @@ import {
     cancelBranchTransfer,
     updateIncomingBranchTransfer,
     approveIncomingBranchTransfer,
-    rejectIncomingBranchTransfer,
+    updateOutgoingBranchTransfer,
+    approveOutgoingBranchTransfer,
+    rejectBranchTransfer,
     deletePendingBranchTransfer,
 } from '@/app/actions/branch-transfers';
 import BranchProductPicker, {
@@ -152,10 +154,12 @@ export default function BranchTransferDetailPage() {
         loadDetail();
     }, [loadDetail]);
 
-    const isPendingIncoming = bt?.direction === 'IN' && bt?.status === 'PENDING';
+    const isPending = bt?.status === 'PENDING';
+    const isPendingIncoming = bt?.direction === 'IN' && isPending;
+    const isPendingOutgoing = bt?.direction === 'OUT' && isPending;
 
     useEffect(() => {
-        if (!isPendingIncoming) return;
+        if (!isPending) return;
         Promise.all([
             fetch('/api/products').then((r) => r.json()),
             fetch('/api/warehouses').then((r) => r.json()),
@@ -163,7 +167,7 @@ export default function BranchTransferDetailPage() {
             setProducts(Array.isArray(p) ? p : []);
             setWarehouses(Array.isArray(w) ? w : []);
         });
-    }, [isPendingIncoming]);
+    }, [isPending]);
 
     const reversalPreview = useMemo(() => {
         if (!bt) return [];
@@ -272,7 +276,7 @@ export default function BranchTransferDetailPage() {
         ) * 100
     ) / 100;
 
-    const buildPendingPayload = () => {
+    const buildPendingIncomingPayload = () => {
         const validItems = editItems.filter(
             (i) => i.productId && i.warehouseId && roundQty(i.quantity) > 0
         );
@@ -293,12 +297,59 @@ export default function BranchTransferDetailPage() {
         };
     };
 
+    const buildPendingOutgoingPayload = () => {
+        const validItems = editItems.filter(
+            (i) => i.productId && roundQty(i.quantity) > 0
+        );
+        if (validItems.length === 0 || !defaultWarehouseId) return null;
+        return {
+            branchName: branchName.trim(),
+            warehouseId: defaultWarehouseId,
+            notes: notes.trim() || undefined,
+            items: validItems.map((i) => ({
+                productId: i.productId,
+                quantity: i.quantity,
+                ...(isAdmin ? { unitCost: i.unitCost } : {}),
+                lotNo: i.lotNo.trim() || undefined,
+                notes: i.notes.trim() || undefined,
+            })),
+        };
+    };
+
     const handleSavePending = async () => {
+        const outgoing = bt?.direction === 'OUT';
         if (!branchName.trim()) {
-            showAlert('กรุณาระบุชื่อสาขาต้นทาง', 'warning', 'ข้อมูลไม่ครบ');
+            showAlert(
+                outgoing ? 'กรุณาระบุชื่อสาขาปลายทาง' : 'กรุณาระบุชื่อสาขาต้นทาง',
+                'warning',
+                'ข้อมูลไม่ครบ'
+            );
             return;
         }
-        const payload = buildPendingPayload();
+        if (outgoing) {
+            const payload = buildPendingOutgoingPayload();
+            if (!payload) {
+                showAlert(
+                    'กรุณาเลือกคลังต้นทาง เลือกสินค้า และระบุจำนวนมากกว่า 0 อย่างน้อย 1 รายการ',
+                    'warning',
+                    'ข้อมูลไม่ครบ'
+                );
+                return;
+            }
+            setSaving(true);
+            try {
+                await updateOutgoingBranchTransfer(id, payload);
+                await loadDetail();
+                showAlert('บันทึกการแก้ไขใบโอนออกเรียบร้อยแล้ว', 'success', 'สำเร็จ');
+            } catch (err) {
+                showAlert((err as Error).message || 'ไม่สามารถบันทึกได้', 'error', 'เกิดข้อผิดพลาด');
+            } finally {
+                setSaving(false);
+            }
+            return;
+        }
+
+        const payload = buildPendingIncomingPayload();
         if (!payload) {
             showAlert('กรุณาเลือกสินค้าและระบุจำนวนมากกว่า 0 อย่างน้อย 1 รายการ', 'warning', 'ข้อมูลไม่ครบ');
             return;
@@ -316,12 +367,46 @@ export default function BranchTransferDetailPage() {
     };
 
     const handleApprovePending = async () => {
+        const outgoing = bt?.direction === 'OUT';
         if (!branchName.trim()) {
-            showAlert('กรุณาระบุชื่อสาขาต้นทาง', 'warning', 'ข้อมูลไม่ครบ');
+            showAlert(
+                outgoing ? 'กรุณาระบุชื่อสาขาปลายทาง' : 'กรุณาระบุชื่อสาขาต้นทาง',
+                'warning',
+                'ข้อมูลไม่ครบ'
+            );
             setShowApprove(false);
             return;
         }
-        const payload = buildPendingPayload();
+
+        if (outgoing) {
+            const payload = buildPendingOutgoingPayload();
+            if (!payload) {
+                showAlert('กรุณาเพิ่มรายการสินค้าให้ครบถ้วนก่อนอนุมัติโอนออก', 'warning', 'ข้อมูลไม่ครบ');
+                setShowApprove(false);
+                return;
+            }
+            setActionLoading('approve');
+            try {
+                await updateOutgoingBranchTransfer(id, payload);
+                await approveOutgoingBranchTransfer(id);
+                setShowApprove(false);
+                await loadDetail();
+                router.refresh();
+                showAlert(
+                    `อนุมัติโอนสินค้า ${bt?.transferNumber} และตัดสต็อกออกจากคลังเรียบร้อยแล้ว`,
+                    'success',
+                    'อนุมัติโอนออกสำเร็จ'
+                );
+            } catch (err) {
+                setShowApprove(false);
+                showAlert((err as Error).message || 'ไม่สามารถอนุมัติได้', 'error', 'เกิดข้อผิดพลาด');
+            } finally {
+                setActionLoading('');
+            }
+            return;
+        }
+
+        const payload = buildPendingIncomingPayload();
         if (!payload) {
             showAlert('กรุณาเพิ่มรายการสินค้าให้ครบถ้วนก่อนอนุมัติ', 'warning', 'ข้อมูลไม่ครบ');
             setShowApprove(false);
@@ -353,11 +438,17 @@ export default function BranchTransferDetailPage() {
     const handleRejectPending = async () => {
         setActionLoading('reject');
         try {
-            await rejectIncomingBranchTransfer(id);
+            await rejectBranchTransfer(id);
             setShowReject(false);
             await loadDetail();
             router.refresh();
-            showAlert('ปฏิเสธเอกสารรับโอนสาขาเรียบร้อยแล้ว', 'success', 'ดำเนินการแล้ว');
+            showAlert(
+                bt?.direction === 'OUT'
+                    ? 'ปฏิเสธเอกสารโอนออกต่างสาขาเรียบร้อยแล้ว (สต็อกไม่ถูกตัด)'
+                    : 'ปฏิเสธเอกสารรับโอนสาขาเรียบร้อยแล้ว',
+                'success',
+                'ดำเนินการแล้ว'
+            );
         } catch (err) {
             setShowReject(false);
             showAlert((err as Error).message || 'ไม่สามารถปฏิเสธได้', 'error', 'เกิดข้อผิดพลาด');
@@ -456,8 +547,12 @@ export default function BranchTransferDetailPage() {
                     </div>
                     <p className="text-xs sm:text-sm text-gray-500 mt-1">
                         {isOut
-                            ? `ตัดสต็อกออกจากคลัง ${bt.warehouse.name} → ส่งไปสาขา ${bt.branchName}`
-                            : `รับโอนจากสาขา ${bt.branchName} → เข้าคลัง ${bt.warehouse.name}`}
+                            ? bt.status === 'PENDING'
+                                ? `รออนุมัติตัดสต็อกออกจากคลัง ${bt.warehouse.name} → ส่งไปสาขา ${bt.branchName}`
+                                : `ตัดสต็อกออกจากคลัง ${bt.warehouse.name} → ส่งไปสาขา ${bt.branchName}`
+                            : bt.status === 'PENDING'
+                              ? `รออนุมัติรับโอนจากสาขา ${bt.branchName} → เข้าคลัง ${bt.warehouse.name}`
+                              : `รับโอนจากสาขา ${bt.branchName} → เข้าคลัง ${bt.warehouse.name}`}
                     </p>
                 </div>
 
@@ -493,14 +588,27 @@ export default function BranchTransferDetailPage() {
             </div>
 
             {/* Pending Approval Notice */}
-            {isPendingIncoming && (
+            {isPending && (
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-5 flex items-start gap-3">
                     <span className="text-xl leading-none mt-0.5">⏳</span>
                     <div className="text-xs sm:text-sm text-amber-800">
-                        <p className="font-bold">เอกสารรับโอนนี้อยู่ในสถานะรออนุมัติ</p>
+                        <p className="font-bold">
+                            {isOut
+                                ? 'เอกสารโอนออกต่างสาขานี้อยู่ในสถานะรออนุมัติ'
+                                : 'เอกสารรับโอนนี้อยู่ในสถานะรออนุมัติ'}
+                        </p>
                         <p className="text-amber-700 mt-0.5">
-                            สต็อกและต้นทุนสินค้ายังไม่ได้ถูกบวกเข้าคลัง ผู้ดูแลระบบ (ADMIN) สามารถตรวจสอบ แก้ไขต้นทุน/คลัง และกด{' '}
-                            <strong>✅ อนุมัติรับโอนเข้าคลัง</strong> ด้านล่างได้เหมือนใบรับสินค้า (GR)
+                            {isOut ? (
+                                <>
+                                    สต็อกและต้นทุนสินค้ายังไม่ได้ถูกตัดออกจากคลัง ผู้ดูแลระบบ (ADMIN) สามารถตรวจสอบ แก้ไขรายการ/จำนวน/ต้นทุน และกด{' '}
+                                    <strong>✅ อนุมัติโอนออก (ตัดสต็อก)</strong> ด้านล่างได้
+                                </>
+                            ) : (
+                                <>
+                                    สต็อกและต้นทุนสินค้ายังไม่ได้ถูกบวกเข้าคลัง ผู้ดูแลระบบ (ADMIN) สามารถตรวจสอบ แก้ไขต้นทุน/คลัง และกด{' '}
+                                    <strong>✅ อนุมัติรับโอนเข้าคลัง</strong> ด้านล่างได้เหมือนใบรับสินค้า (GR)
+                                </>
+                            )}
                         </p>
                     </div>
                 </div>
@@ -541,7 +649,54 @@ export default function BranchTransferDetailPage() {
             {/* Document Header Card */}
             <div className="bg-white rounded-xl shadow-md border border-gray-100 p-4 sm:p-6 mb-5 relative z-20">
                 <h2 className="text-sm font-semibold text-gray-700 mb-4">ข้อมูลเอกสาร</h2>
-                {isPendingIncoming ? (
+                {isPendingOutgoing ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label className="text-xs text-gray-500 mb-1 block">
+                                จากคลังสินค้า (สาขานี้) *
+                            </label>
+                            <select
+                                value={defaultWarehouseId}
+                                onChange={(e) => {
+                                    const nextWh = e.target.value;
+                                    setDefaultWarehouseId(nextWh);
+                                    setEditItems((curr) =>
+                                        curr.map((it) => ({ ...it, warehouseId: nextWh }))
+                                    );
+                                }}
+                                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white"
+                            >
+                                {warehouses.map((w) => (
+                                    <option key={w.id} value={w.id}>
+                                        {w.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="text-xs text-gray-500 mb-1 block">
+                                โอนไปสาขาปลายทาง *
+                            </label>
+                            <input
+                                type="text"
+                                value={branchName}
+                                onChange={(e) => setBranchName(e.target.value)}
+                                placeholder="เช่น สาขาหล่มเก่า, สาขาบึงสามพัน..."
+                                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                            />
+                        </div>
+                        <div className="sm:col-span-2">
+                            <label className="text-xs text-gray-500 mb-1 block">หมายเหตุ</label>
+                            <input
+                                type="text"
+                                value={notes}
+                                onChange={(e) => setNotes(e.target.value)}
+                                placeholder="หมายเหตุ (ถ้ามี)"
+                                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                            />
+                        </div>
+                    </div>
+                ) : isPendingIncoming ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label className="text-xs text-gray-500 mb-1 block">
@@ -642,10 +797,16 @@ export default function BranchTransferDetailPage() {
                                     </p>
                                     <p className="text-[11px] text-indigo-600">
                                         {isOut
-                                            ? 'ตัดมูลค่าต้นทุนออกจากสต็อกคงเหลือแล้ว โดยไม่นำไปหักเป็นขาดทุนในรายงาน P&L'
+                                            ? bt.status === 'APPROVED'
+                                                ? 'ตัดมูลค่าต้นทุนออกจากสต็อกคงเหลือแล้ว โดยไม่นำไปหักเป็นขาดทุนในรายงาน P&L'
+                                                : bt.status === 'CANCELLED'
+                                                  ? 'เอกสารถูกยกเลิกและคืนสต็อกกลับเข้าคลังแล้ว'
+                                                  : 'เอกสารถูกปฏิเสธ ไม่มีผลต่อสต็อกคงเหลือ'
                                             : bt.status === 'APPROVED'
                                               ? 'บวกเพิ่มเข้ามูลค่าสต็อกคงเหลือและอัปเดตต้นทุนสินค้าเรียบร้อยแล้ว'
-                                              : 'เอกสารถูกปฏิเสธ/ยกเลิก ไม่มีผลต่อสต็อกคงเหลือ'}
+                                              : bt.status === 'CANCELLED'
+                                                ? 'เอกสารถูกยกเลิกและหักสต็อกออกจากคลังแล้ว'
+                                                : 'เอกสารถูกปฏิเสธ ไม่มีผลต่อสต็อกคงเหลือ'}
                                     </p>
                                 </div>
                                 <div className="text-right">
@@ -674,22 +835,28 @@ export default function BranchTransferDetailPage() {
             <div className="bg-white rounded-xl shadow-md border border-gray-100 mb-6 relative z-10">
                 <div className="px-4 sm:px-6 py-3.5 border-b border-gray-100 flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-gray-800">
-                        {isPendingIncoming
-                            ? `รายการสินค้าที่จะรับโอน (${editItems.length} รายการ)`
+                        {isPending
+                            ? isOut
+                                ? `รายการสินค้าที่จะโอนออก (${editItems.length} รายการ)`
+                                : `รายการสินค้าที่จะรับโอน (${editItems.length} รายการ)`
                             : `รายการสินค้า (${bt.items.length} รายการ • รวม ${totalQty.toLocaleString()} หน่วย)`}
                     </h2>
-                    {isPendingIncoming && (
+                    {isPending && (
                         <button
                             type="button"
                             onClick={addEditItem}
-                            className="text-xs font-medium text-teal-600 hover:text-teal-700 flex items-center gap-1"
+                            className={`text-xs font-medium flex items-center gap-1 ${
+                                isOut
+                                    ? 'text-indigo-600 hover:text-indigo-700'
+                                    : 'text-teal-600 hover:text-teal-700'
+                            }`}
                         >
                             <span className="text-lg leading-none">+</span> เพิ่มรายการ
                         </button>
                     )}
                 </div>
 
-                {isPendingIncoming ? (
+                {isPending ? (
                     <>
                         <div className="divide-y divide-gray-100">
                             {editItems.map((item, idx) => {
@@ -703,6 +870,17 @@ export default function BranchTransferDetailPage() {
                                     Math.round(
                                         roundQty(item.quantity || 0) * (Number(item.unitCost) || 0) * 100
                                     ) / 100;
+                                const availOutStock =
+                                    isPendingOutgoing && prodLookup
+                                        ? roundQty(
+                                              prodLookup.productStocks?.find(
+                                                  (s) => s.warehouseId === defaultWarehouseId
+                                              )?.quantity ?? 0
+                                          )
+                                        : null;
+                                const overOutStock =
+                                    availOutStock !== null &&
+                                    roundQty(item.quantity || 0) > availOutStock;
 
                                 return (
                                     <div key={idx} className="p-4 sm:px-6 space-y-2.5">
@@ -710,36 +888,62 @@ export default function BranchTransferDetailPage() {
                                             <div className="w-full lg:flex-1 lg:min-w-0">
                                                 <label className="text-xs text-gray-400 mb-1 block">
                                                     สินค้า
+                                                    {isPendingOutgoing &&
+                                                        prodLookup &&
+                                                        availOutStock !== null && (
+                                                            <span
+                                                                className={`ml-2 font-medium ${
+                                                                    overOutStock
+                                                                        ? 'text-rose-600'
+                                                                        : 'text-emerald-600'
+                                                                }`}
+                                                            >
+                                                                (คงเหลือ{' '}
+                                                                {availOutStock.toLocaleString()}{' '}
+                                                                {prodLookup.unit})
+                                                            </span>
+                                                        )}
                                                 </label>
                                                 <BranchProductPicker
                                                     products={products}
                                                     value={item.productId}
+                                                    stockWarehouseId={
+                                                        isPendingOutgoing
+                                                            ? defaultWarehouseId
+                                                            : undefined
+                                                    }
                                                     onChange={(pid, prod) =>
                                                         handleEditProductSelect(idx, pid, prod)
                                                     }
                                                 />
                                             </div>
-                                            <div className="w-[calc(50%-6px)] sm:w-44 shrink-0">
-                                                <label className="text-xs text-gray-400 mb-1 block">
-                                                    เข้าคลัง
-                                                </label>
-                                                <select
-                                                    value={item.warehouseId}
-                                                    onChange={(e) =>
-                                                        updateEditItem(idx, 'warehouseId', e.target.value)
-                                                    }
-                                                    className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-teal-500 outline-none bg-white"
-                                                >
-                                                    {warehouses.map((w) => (
-                                                        <option key={w.id} value={w.id}>
-                                                            {w.name}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
+                                            {isPendingIncoming && (
+                                                <div className="w-[calc(50%-6px)] sm:w-44 shrink-0">
+                                                    <label className="text-xs text-gray-400 mb-1 block">
+                                                        เข้าคลัง
+                                                    </label>
+                                                    <select
+                                                        value={item.warehouseId}
+                                                        onChange={(e) =>
+                                                            updateEditItem(
+                                                                idx,
+                                                                'warehouseId',
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                        className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-teal-500 outline-none bg-white"
+                                                    >
+                                                        {warehouses.map((w) => (
+                                                            <option key={w.id} value={w.id}>
+                                                                {w.name}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                            )}
                                             <div className="w-28 lg:w-32 shrink-0">
                                                 <label className="text-xs text-gray-400 mb-1 block">
-                                                    จำนวน
+                                                    {isOut ? 'จำนวนที่โอน' : 'จำนวน'}
                                                 </label>
                                                 <input
                                                     type="number"
@@ -754,7 +958,13 @@ export default function BranchTransferDetailPage() {
                                                             parseFloat(e.target.value) || 0
                                                         )
                                                     }
-                                                    className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm text-right tabular-nums focus:ring-2 focus:ring-teal-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                    className={`w-full px-3 py-2 rounded-xl border text-sm text-right tabular-nums outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                                        overOutStock
+                                                            ? 'border-rose-400 text-rose-600 font-semibold focus:ring-2 focus:ring-rose-500'
+                                                            : isOut
+                                                              ? 'border-gray-200 focus:ring-2 focus:ring-indigo-500'
+                                                              : 'border-gray-200 focus:ring-2 focus:ring-teal-500'
+                                                    }`}
                                                 />
                                             </div>
                                             {isAdmin && (
@@ -776,29 +986,35 @@ export default function BranchTransferDetailPage() {
                                                                     parseFloat(e.target.value) || 0
                                                                 )
                                                             }
-                                                            className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm text-right tabular-nums font-medium focus:ring-2 focus:ring-teal-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                            className={`w-full px-3 py-2 rounded-xl border border-gray-200 text-sm text-right tabular-nums font-medium outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                                                isOut
+                                                                    ? 'focus:ring-2 focus:ring-indigo-500'
+                                                                    : 'focus:ring-2 focus:ring-teal-500'
+                                                            }`}
                                                         />
                                                     </div>
-                                                    <div className="w-40 lg:w-44 shrink-0">
-                                                        <label className="text-xs text-gray-400 mb-1 block">
-                                                            วิธีอัปเดตต้นทุนสินค้า
-                                                        </label>
-                                                        <select
-                                                            value={currentMethod}
-                                                            onChange={(e) =>
-                                                                setCostMethodOverrides((prev) => ({
-                                                                    ...prev,
-                                                                    [item.productId]: e.target.value,
-                                                                }))
-                                                            }
-                                                            className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-teal-500 outline-none bg-white"
-                                                        >
-                                                            <option value="AVG">📊 เฉลี่ยร่วมสต็อกเดิม</option>
-                                                            <option value="LAST">🕐 ใช้ทุนรอบนี้ล่าสุด</option>
-                                                            <option value="MANUAL">✏️ กำหนดเองตามนี้</option>
-                                                            <option value="KEEP">🔒 คงต้นทุนเดิมไว้</option>
-                                                        </select>
-                                                    </div>
+                                                    {isPendingIncoming && (
+                                                        <div className="w-40 lg:w-44 shrink-0">
+                                                            <label className="text-xs text-gray-400 mb-1 block">
+                                                                วิธีอัปเดตต้นทุนสินค้า
+                                                            </label>
+                                                            <select
+                                                                value={currentMethod}
+                                                                onChange={(e) =>
+                                                                    setCostMethodOverrides((prev) => ({
+                                                                        ...prev,
+                                                                        [item.productId]: e.target.value,
+                                                                    }))
+                                                                }
+                                                                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-teal-500 outline-none bg-white"
+                                                            >
+                                                                <option value="AVG">📊 เฉลี่ยร่วมสต็อกเดิม</option>
+                                                                <option value="LAST">🕐 ใช้ทุนรอบนี้ล่าสุด</option>
+                                                                <option value="MANUAL">✏️ กำหนดเองตามนี้</option>
+                                                                <option value="KEEP">🔒 คงต้นทุนเดิมไว้</option>
+                                                            </select>
+                                                        </div>
+                                                    )}
                                                 </>
                                             )}
                                             <div className="flex items-end shrink-0">
@@ -846,8 +1062,14 @@ export default function BranchTransferDetailPage() {
                                             </div>
                                             {isAdmin && (
                                                 <div className="ml-auto text-right tabular-nums">
-                                                    <span className="text-xs text-gray-400">รวมต้นทุน: </span>
-                                                    <span className="text-sm font-semibold text-teal-700">
+                                                    <span className="text-xs text-gray-400">
+                                                        {isOut ? 'ต้นทุนออก: ' : 'รวมต้นทุน: '}
+                                                    </span>
+                                                    <span
+                                                        className={`text-sm font-semibold ${
+                                                            isOut ? 'text-indigo-700' : 'text-teal-700'
+                                                        }`}
+                                                    >
                                                         {formatCurrency(lineCost)}
                                                     </span>
                                                 </div>
@@ -862,9 +1084,13 @@ export default function BranchTransferDetailPage() {
                             <div className="bg-gray-50 border-t border-gray-200 px-4 sm:px-6 py-4 flex justify-end rounded-b-xl">
                                 <div className="w-full sm:w-80 flex items-center justify-between">
                                     <span className="text-sm font-semibold text-gray-700">
-                                        มูลค่าต้นทุนรับโอนรวม
+                                        {isOut ? 'มูลค่าต้นทุนที่โอนออกรวม' : 'มูลค่าต้นทุนรับโอนรวม'}
                                     </span>
-                                    <span className="text-lg font-bold text-teal-600 tabular-nums">
+                                    <span
+                                        className={`text-lg font-bold tabular-nums ${
+                                            isOut ? 'text-indigo-700' : 'text-teal-600'
+                                        }`}
+                                    >
                                         {formatCurrency(pendingTotalCost)}
                                     </span>
                                 </div>
@@ -972,7 +1198,7 @@ export default function BranchTransferDetailPage() {
             </div>
 
             {/* Pending Approval Action Buttons (Identical UX to Goods Receive) */}
-            {isPendingIncoming && (
+            {isPending && (
                 <div className="space-y-3 mb-4">
                     <button
                         type="button"
@@ -997,11 +1223,17 @@ export default function BranchTransferDetailPage() {
                                 type="button"
                                 onClick={() => setShowApprove(true)}
                                 disabled={actionLoading !== ''}
-                                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-medium text-sm hover:from-emerald-600 hover:to-teal-600 shadow-md shadow-emerald-200 disabled:opacity-50"
+                                className={`flex-1 py-2.5 rounded-xl text-white font-medium text-sm shadow-md disabled:opacity-50 ${
+                                    isOut
+                                        ? 'bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 shadow-indigo-200'
+                                        : 'bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 shadow-emerald-200'
+                                }`}
                             >
                                 {actionLoading === 'approve'
                                     ? 'กำลังดำเนินการ...'
-                                    : '✅ อนุมัติรับโอนเข้าคลัง'}
+                                    : isOut
+                                      ? '✅ อนุมัติโอนออก (ตัดสต็อก)'
+                                      : '✅ อนุมัติรับโอนเข้าคลัง'}
                             </button>
                         </div>
                     )}
@@ -1134,9 +1366,17 @@ export default function BranchTransferDetailPage() {
                 isOpen={showApprove}
                 onClose={() => setShowApprove(false)}
                 onConfirm={handleApprovePending}
-                title="ยืนยันอนุมัติรับโอนสินค้าเข้าคลัง"
-                message="สินค้าจะถูกเพิ่มเข้าสต็อกคลังและอัปเดตต้นทุนทันที ยืนยันดำเนินการหรือไม่?"
-                confirmText="อนุมัติรับโอน"
+                title={
+                    isOut
+                        ? 'ยืนยันอนุมัติโอนสินค้าออกไปสาขาอื่น'
+                        : 'ยืนยันอนุมัติรับโอนสินค้าเข้าคลัง'
+                }
+                message={
+                    isOut
+                        ? 'ระบบจะตรวจสอบสต็อกคงเหลือและตัดสต็อกออกจากคลังทันที ยืนยันอนุมัติโอนออกหรือไม่?'
+                        : 'สินค้าจะถูกเพิ่มเข้าสต็อกคลังและอัปเดตต้นทุนทันที ยืนยันดำเนินการหรือไม่?'
+                }
+                confirmText={isOut ? 'อนุมัติโอนออก (ตัดสต็อก)' : 'อนุมัติรับโอน'}
                 variant="success"
                 loading={actionLoading === 'approve'}
             />
@@ -1144,8 +1384,12 @@ export default function BranchTransferDetailPage() {
                 isOpen={showReject}
                 onClose={() => setShowReject(false)}
                 onConfirm={handleRejectPending}
-                title="ยืนยันปฏิเสธเอกสารรับโอน"
-                message="ต้องการปฏิเสธเอกสารรับโอนสินค้าจากสาขาอื่นใบนี้ใช่หรือไม่?"
+                title={isOut ? 'ยืนยันปฏิเสธเอกสารโอนออก' : 'ยืนยันปฏิเสธเอกสารรับโอน'}
+                message={
+                    isOut
+                        ? 'ต้องการปฏิเสธเอกสารโอนสินค้าไปสาขาอื่นใบนี้ใช่หรือไม่? (สต็อกจะไม่ถูกตัด)'
+                        : 'ต้องการปฏิเสธเอกสารรับโอนสินค้าจากสาขาอื่นใบนี้ใช่หรือไม่?'
+                }
                 confirmText="ปฏิเสธ"
                 variant="danger"
                 loading={actionLoading === 'reject'}
@@ -1154,7 +1398,7 @@ export default function BranchTransferDetailPage() {
                 isOpen={showDelete}
                 onClose={() => setShowDelete(false)}
                 onConfirm={handleDeletePending}
-                title="ยืนยันลบเอกสารรับโอน"
+                title="ยืนยันลบเอกสารโอนสาขา"
                 message={`ต้องการลบ ${bt.transferNumber} ใช่หรือไม่? การดำเนินการนี้ไม่สามารถย้อนกลับได้`}
                 confirmText="ลบ"
                 variant="danger"

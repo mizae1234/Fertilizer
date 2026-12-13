@@ -398,7 +398,10 @@ export default function BranchTransferPrint({
                                             )}
                                             {transfer.status === 'PENDING' && (
                                                 <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '8px 12px', marginBottom: 10, fontSize: 11, color: '#92400e' }}>
-                                                    <strong>⏳ เอกสารรออนุมัติ</strong> • สต็อกยังไม่ได้ถูกเพิ่มเข้าคลังจนกว่าผู้ดูแลระบบจะอนุมัติ
+                                                    <strong>⏳ เอกสารรออนุมัติ</strong> •{' '}
+                                                    {isOut
+                                                        ? 'สต็อกยังไม่ได้ถูกตัดออกจากคลังจนกว่าผู้ดูแลระบบจะอนุมัติ'
+                                                        : 'สต็อกยังไม่ได้ถูกเพิ่มเข้าคลังจนกว่าผู้ดูแลระบบจะอนุมัติ'}
                                                 </div>
                                             )}
                                             {transfer.status === 'REJECTED' && (

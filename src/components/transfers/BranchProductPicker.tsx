@@ -18,6 +18,7 @@ interface BranchProductPickerProps {
     products: BranchPickerProduct[];
     value: string;
     onChange: (productId: string, product: BranchPickerProduct) => void;
+    stockWarehouseId?: string;
 }
 
 /**
@@ -28,6 +29,7 @@ export default function BranchProductPicker({
     products,
     value,
     onChange,
+    stockWarehouseId,
 }: BranchProductPickerProps) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState('');
@@ -105,25 +107,47 @@ export default function BranchProductPicker({
                                 ไม่พบสินค้าในสาขานี้
                             </div>
                         ) : (
-                            filtered.slice(0, 100).map((p) => (
-                                <button
-                                    key={p.id}
-                                    type="button"
-                                    onClick={() => {
-                                        onChange(p.id, p);
-                                        setOpen(false);
-                                    }}
-                                    className={`w-full text-left px-3 py-2.5 text-sm hover:bg-teal-50 transition-colors flex items-center gap-2 border-b border-gray-50 last:border-0 ${
-                                        value === p.id ? 'bg-teal-50 text-teal-700 font-medium' : 'text-gray-700'
-                                    }`}
-                                >
-                                    <span className="font-mono text-xs text-gray-400 shrink-0 w-14">
-                                        {p.code}
-                                    </span>
-                                    <span className="truncate flex-1">{p.name}</span>
-                                    <span className="text-xs text-gray-400 shrink-0">({p.unit})</span>
-                                </button>
-                            ))
+                            filtered.slice(0, 100).map((p) => {
+                                const whStock = stockWarehouseId
+                                    ? Math.round(
+                                          (p.productStocks?.find(
+                                              (s) => s.warehouseId === stockWarehouseId
+                                          )?.quantity ?? 0) * 10000
+                                      ) / 10000
+                                    : null;
+                                return (
+                                    <button
+                                        key={p.id}
+                                        type="button"
+                                        onClick={() => {
+                                            onChange(p.id, p);
+                                            setOpen(false);
+                                        }}
+                                        className={`w-full text-left px-3 py-2.5 text-sm hover:bg-teal-50 transition-colors flex items-center gap-2 border-b border-gray-50 last:border-0 ${
+                                            value === p.id
+                                                ? 'bg-teal-50 text-teal-700 font-medium'
+                                                : 'text-gray-700'
+                                        }`}
+                                    >
+                                        <span className="font-mono text-xs text-gray-400 shrink-0 w-14">
+                                            {p.code}
+                                        </span>
+                                        <span className="truncate flex-1">{p.name}</span>
+                                        <span className="text-xs text-gray-400 shrink-0">
+                                            ({p.unit})
+                                        </span>
+                                        {whStock !== null && (
+                                            <span
+                                                className={`text-xs font-medium shrink-0 ml-1 ${
+                                                    whStock > 0 ? 'text-emerald-600' : 'text-rose-500'
+                                                }`}
+                                            >
+                                                คงเหลือ {whStock.toLocaleString()}
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })
                         )}
                     </div>
                 </div>

@@ -72,7 +72,7 @@ export default function BranchTransfersSection({
                                 📤 มูลค่าต้นทุนโอนออกต่างสาขา (ตามช่วงที่เลือก)
                             </p>
                             <p className="text-[11px] text-gray-400 mt-0.5">
-                                ตัดออกจากมูลค่าสต็อกคลังโดยไม่หักขาดทุนใน P&amp;L
+                                ตัดออกจากมูลค่าสต็อกคลังเมื่ออนุมัติโอนออกแล้ว (ไม่หักขาดทุนใน P&amp;L)
                             </p>
                         </div>
                         <p className="text-lg font-bold text-indigo-700">{formatCurrency(totalOutCost)}</p>
@@ -199,14 +199,16 @@ export default function BranchTransfersSection({
                             ) : (
                                 branchTransfers.map(bt => {
                                     const isCancelled = bt.status === 'CANCELLED';
+                                    const isRejected = bt.status === 'REJECTED';
+                                    const isVoided = isCancelled || isRejected;
                                     const isOut = bt.direction === 'OUT';
                                     return (
-                                        <tr key={bt.id} className={`hover:bg-gray-50 ${isCancelled ? 'bg-rose-50/30' : ''}`}>
+                                        <tr key={bt.id} className={`hover:bg-gray-50 ${isVoided ? 'bg-rose-50/30' : ''}`}>
                                             <td className="px-4 py-3">
                                                 <Link
                                                     href={`/transfers/branch/${bt.id}`}
                                                     className={`text-sm font-medium hover:underline ${
-                                                        isCancelled ? 'line-through text-rose-500' : 'text-indigo-600'
+                                                        isVoided ? 'line-through text-rose-500' : 'text-indigo-600'
                                                     }`}
                                                 >
                                                     {bt.transferNumber}
@@ -230,7 +232,7 @@ export default function BranchTransfersSection({
                                             {adminUser && (
                                                 <td
                                                     className={`px-4 py-3 text-sm text-right font-semibold whitespace-nowrap ${
-                                                        isCancelled
+                                                        isVoided
                                                             ? 'line-through text-gray-400'
                                                             : isOut
                                                               ? 'text-indigo-700'
@@ -249,7 +251,7 @@ export default function BranchTransfersSection({
                                             </td>
                                             <td className="px-4 py-3 text-right whitespace-nowrap">
                                                 <div className="inline-flex items-center gap-1.5">
-                                                    {bt.status === 'PENDING' && bt.direction === 'IN' && adminUser && (
+                                                    {bt.status === 'PENDING' && adminUser && (
                                                         <Link
                                                             href={`/transfers/branch/${bt.id}`}
                                                             className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 text-xs font-semibold transition-colors"

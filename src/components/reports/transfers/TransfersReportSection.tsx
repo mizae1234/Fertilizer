@@ -258,7 +258,7 @@ export default function TransfersReportSection({ dateFrom, dateTo }: TransfersRe
                             <p className="text-xl font-bold text-indigo-700 mt-1">
                                 -{formatCurrency(report.branchSummary.totalOutCost)}
                             </p>
-                            <p className="text-[11px] text-gray-400 mt-0.5">ตัดออกจากมูลค่าสต็อกคลัง (ไม่หักกำไร P&amp;L)</p>
+                            <p className="text-[11px] text-gray-400 mt-0.5">ตัดออกจากมูลค่าสต็อกคลังเมื่ออนุมัติโอนออก (ไม่หักกำไร P&amp;L)</p>
                         </div>
                         <div className="bg-white rounded-xl border border-teal-100 shadow-sm p-4">
                             <p className="text-xs text-teal-600 font-medium">
@@ -267,7 +267,7 @@ export default function TransfersReportSection({ dateFrom, dateTo }: TransfersRe
                             <p className="text-xl font-bold text-teal-700 mt-1">
                                 +{formatCurrency(report.branchSummary.totalInCost)}
                             </p>
-                            <p className="text-[11px] text-gray-400 mt-0.5">เพิ่มเข้ามูลค่าสต็อกคลังจากการ Import</p>
+                            <p className="text-[11px] text-gray-400 mt-0.5">เพิ่มเข้ามูลค่าสต็อกคลังเมื่ออนุมัติรับโอนแล้ว</p>
                         </div>
                         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
                             <p className="text-xs text-gray-500 font-medium">📊 ดุลต้นทุนสต็อกโอนย้ายสุทธิ</p>
@@ -305,12 +305,12 @@ export default function TransfersReportSection({ dateFrom, dateTo }: TransfersRe
                                     </thead>
                                     <tbody className="divide-y divide-gray-50">
                                         {report.branchRecords.map(r => {
-                                            const isCancelled = r.status === 'CANCELLED';
+                                            const isVoided = r.status === 'CANCELLED' || r.status === 'REJECTED';
                                             const isOut = r.direction === 'OUT';
                                             const isExpanded = expandedId === r.id;
                                             return (
                                                 <React.Fragment key={r.id}>
-                                                    <tr className={`hover:bg-gray-50 ${isCancelled ? 'opacity-60' : ''}`}>
+                                                    <tr className={`hover:bg-gray-50 ${isVoided ? 'opacity-60' : ''}`}>
                                                         <td className="py-2.5 px-3">
                                                             <Link
                                                                 href={`/transfers/branch/${r.id}`}
@@ -340,7 +340,7 @@ export default function TransfersReportSection({ dateFrom, dateTo }: TransfersRe
                                                         </td>
                                                         <td
                                                             className={`py-2.5 px-3 text-right font-semibold ${
-                                                                isCancelled
+                                                                isVoided
                                                                     ? 'line-through text-gray-400'
                                                                     : isOut
                                                                       ? 'text-indigo-700'

@@ -193,7 +193,7 @@ export default function NewBranchTransferPage() {
             <div className="mb-6">
                 <h1 className="text-2xl font-bold text-gray-800">🏢 สร้างใบโอนสินค้าไปสาขาอื่น</h1>
                 <p className="text-xs sm:text-sm text-gray-500 mt-1">
-                    ตัดสต็อกและถอดมูลค่าต้นทุนออกจากคลังสาขานี้ทันที (ไม่หักเป็นขาดทุนใน P&amp;L) พร้อมบันทึก Log ต้นทุนและพิมพ์ใบโอนส่งให้สาขาปลายทางคีย์รับเข้า
+                    บันทึกใบโอนไปสาขาอื่นในสถานะ <strong className="text-amber-600">รออนุมัติ</strong> (ยังไม่ตัดสต็อกทันที) เพื่อให้ผู้ดูแลระบบ (ADMIN) ตรวจสอบและกดอนุมัติก่อนตัดสต็อกและถอดมูลค่าต้นทุนออกจากคลัง
                 </p>
             </div>
 
@@ -475,7 +475,7 @@ export default function NewBranchTransferPage() {
                         disabled={loading}
                         className="flex-1 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-medium text-sm hover:from-indigo-600 hover:to-violet-700 shadow-md shadow-indigo-200 disabled:opacity-50"
                     >
-                        {loading ? 'กำลังบันทึกและตัดสต็อก...' : '✅ บันทึกใบโอนไปสาขาอื่น (ตัดสต็อกทันที)'}
+                        {loading ? 'กำลังบันทึกใบโอน...' : '💾 บันทึกใบโอนไปสาขาอื่น (รอ Admin อนุมัติ)'}
                     </button>
                 </div>
             </form>
