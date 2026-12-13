@@ -4,6 +4,7 @@ import React from 'react';
 import { formatCurrency } from '@/lib/utils';
 import type { ComputedGrBillTotals, DiscountMode } from '@/lib/gr-discount-math';
 import GrDiscountField from './GrDiscountField';
+import VatRateInput from '@/components/shared/VatRateInput';
 
 interface GrBillSummaryCardProps {
     totals: ComputedGrBillTotals;
@@ -100,35 +101,15 @@ export default function GrBillSummaryCard({
                     </div>
                 )}
 
-                {/* VAT Selector (Default 0%, selectable 7%) */}
+                {/* VAT Input (Default 0%, free numeric % entry) */}
                 <div className="flex items-center justify-between gap-3 pt-1">
                     <label className="text-sm font-medium text-indigo-700 shrink-0">
                         ภาษีมูลค่าเพิ่ม (VAT)
                     </label>
-                    <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
-                        {[
-                            { rate: 0, label: '0% (ไม่มี VAT)' },
-                            { rate: 7, label: 'VAT 7%' },
-                        ].map((opt) => {
-                            const active = effectiveVatRate === opt.rate;
-                            return (
-                                <button
-                                    key={opt.rate}
-                                    type="button"
-                                    onClick={() => onVatRateChange?.(opt.rate)}
-                                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
-                                        active
-                                            ? opt.rate > 0
-                                                ? 'bg-indigo-600 text-white shadow-xs'
-                                                : 'bg-gray-800 text-white shadow-xs'
-                                            : 'text-gray-500 hover:text-gray-700'
-                                    }`}
-                                >
-                                    {opt.label}
-                                </button>
-                            );
-                        })}
-                    </div>
+                    <VatRateInput
+                        value={effectiveVatRate}
+                        onChange={(nextRate) => onVatRateChange?.(nextRate)}
+                    />
                 </div>
 
                 {vatAmount > 0 && (

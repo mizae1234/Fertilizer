@@ -8,6 +8,7 @@ import StatusBadge from '@/components/StatusBadge';
 import ConfirmModal from '@/components/ConfirmModal';
 import AlertModal from '@/components/AlertModal';
 import PosDiscountInput from '@/components/pos/PosDiscountInput';
+import VatRateInput from '@/components/shared/VatRateInput';
 import { resolveDiscountInputToFields, roundMoney, type DiscountMode } from '@/lib/gr-discount-math';
 import { formatCurrency, formatDateTime, formatNumber, roundQty, cleanSearchText } from '@/lib/utils';
 import { useUser } from '@/hooks/useUser';
@@ -1187,33 +1188,10 @@ export default function SaleDetailPage() {
                         />
                     </div>
 
-                    {/* VAT Selector */}
+                    {/* VAT Input (Default 0%, free numeric % entry) */}
                     <div className="flex items-center justify-between gap-3 mb-3 pb-3 border-b border-gray-100">
                         <label className="text-sm text-indigo-700 font-medium shrink-0">🧾 ภาษีมูลค่าเพิ่ม (VAT)</label>
-                        <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
-                            {[
-                                { rate: 0, label: '0% (ไม่มี VAT)' },
-                                { rate: 7, label: 'VAT 7%' },
-                            ].map((opt) => {
-                                const active = editVatRate === opt.rate;
-                                return (
-                                    <button
-                                        key={opt.rate}
-                                        type="button"
-                                        onClick={() => setEditVatRate(opt.rate)}
-                                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                                            active
-                                                ? opt.rate > 0
-                                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                                    : 'bg-gray-800 text-white shadow-xs'
-                                                : 'text-gray-500 hover:text-gray-700'
-                                        }`}
-                                    >
-                                        {opt.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
+                        <VatRateInput value={editVatRate} onChange={setEditVatRate} />
                     </div>
 
                     {/* Totals breakdown */}
