@@ -42,6 +42,8 @@ export interface GoodsReceiveKpiSummary {
     itemDiscountTotal: number;
     billDiscountTotal: number;
     discountAmount: number;
+    netBeforeVatAmount: number;
+    vatTotal: number;
     netAmount: number;
     paidNetAmount: number;
     unpaidNetAmount: number;
@@ -105,6 +107,8 @@ export interface GrVendorSummaryRow {
     itemDiscountTotal: number;
     billDiscountTotal: number;
     discountAmount: number;
+    netBeforeVatAmount: number;
+    vatTotal: number;
     netAmount: number;
     paidNetAmount: number;
     unpaidNetAmount: number;
@@ -130,6 +134,9 @@ export interface GrBillSummaryRow {
     billDiscount: number;
     billDiscountPercent: number | null;
     discountAmount: number;
+    netBeforeVat: number;
+    vatRate: number;
+    vatAmount: number;
     netAmount: number;
     shippingCost: number;
     unloadingCost: number;

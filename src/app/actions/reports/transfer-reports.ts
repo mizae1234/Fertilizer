@@ -23,27 +23,28 @@ export async function getTransferReport(params: TransferReportParams) {
 
     const mode = params.mode || 'branch';
     const page = Math.max(1, params.page || 1);
-    const perPage = 15;
+    const perPage = 20;
     const search = (params.search || '').trim();
     const status = (params.status || '').trim();
     const direction = params.direction || '';
     const dateRange = getDateRange(params.dateFrom, params.dateTo);
 
     if (mode === 'branch') {
-        const baseDateWhere: Record<string, unknown> = {
+        const docBaseWhere: Record<string, unknown> = {
             deletedAt: null,
             ...(dateRange ? { createdAt: dateRange } : {}),
-        };
-
-        const where: Record<string, unknown> = {
-            ...baseDateWhere,
             ...(status ? { status } : {}),
             ...(direction ? { direction } : {}),
         };
 
+        const docKpiWhere: Record<string, unknown> = { ...docBaseWhere };
+        const itemWhere: Record<string, unknown> = {
+            branchTransfer: docBaseWhere,
+        };
+
         if (search) {
             const tokens = search.split(/\s+/).filter(Boolean);
-            where.AND = tokens.map(tok => ({
+            docKpiWhere.AND = tokens.map(tok => ({
                 OR: [
                     { transferNumber: { contains: tok, mode: 'insensitive' } },
                     { branchName: { contains: tok, mode: 'insensitive' } },
@@ -63,32 +64,47 @@ export async function getTransferReport(params: TransferReportParams) {
                     },
                 ],
             }));
+
+            itemWhere.AND = tokens.map(tok => ({
+                OR: [
+                    { branchTransfer: { transferNumber: { contains: tok, mode: 'insensitive' } } },
+                    { branchTransfer: { branchName: { contains: tok, mode: 'insensitive' } } },
+                    { branchTransfer: { sourceTransferNo: { contains: tok, mode: 'insensitive' } } },
+                    { branchTransfer: { notes: { contains: tok, mode: 'insensitive' } } },
+                    { product: { name: { contains: tok, mode: 'insensitive' } } },
+                    { product: { code: { contains: tok, mode: 'insensitive' } } },
+                ],
+            }));
         }
 
-        const [records, total, outAgg, inAgg] = await Promise.all([
-            prisma.branchTransfer.findMany({
-                where,
+        const [itemRecords, totalItems, outAgg, inAgg] = await Promise.all([
+            prisma.branchTransferItem.findMany({
+                where: itemWhere,
                 include: {
+                    product: { select: { code: true, name: true, unit: true } },
                     warehouse: { select: { name: true } },
-                    createdBy: { select: { name: true } },
-                    cancelledBy: { select: { name: true } },
-                    items: {
+                    branchTransfer: {
                         include: {
-                            product: { select: { code: true, name: true, unit: true } },
+                            warehouse: { select: { name: true } },
+                            createdBy: { select: { name: true } },
+                            cancelledBy: { select: { name: true } },
                         },
                     },
                 },
-                orderBy: { createdAt: 'desc' },
+                orderBy: [
+                    { branchTransfer: { createdAt: 'desc' } },
+                    { id: 'asc' },
+                ],
                 ...(params.exportAll ? {} : { skip: (page - 1) * perPage, take: perPage }),
             }),
-            prisma.branchTransfer.count({ where }),
+            prisma.branchTransferItem.count({ where: itemWhere }),
             prisma.branchTransfer.aggregate({
-                where: { ...where, direction: 'OUT', status: 'APPROVED' },
+                where: { ...docKpiWhere, direction: 'OUT', status: 'APPROVED' },
                 _sum: { totalAmount: true },
                 _count: true,
             }),
             prisma.branchTransfer.aggregate({
-                where: { ...where, direction: 'IN', status: 'APPROVED' },
+                where: { ...docKpiWhere, direction: 'IN', status: 'APPROVED' },
                 _sum: { totalAmount: true },
                 _count: true,
             }),
@@ -99,8 +115,8 @@ export async function getTransferReport(params: TransferReportParams) {
 
         return {
             mode: 'branch' as const,
-            total,
-            totalPages: params.exportAll ? 1 : Math.ceil(total / perPage),
+            total: totalItems,
+            totalPages: params.exportAll ? 1 : Math.max(1, Math.ceil(totalItems / perPage)),
             branchSummary: {
                 outCount: outAgg._count,
                 totalOutCost,
@@ -108,46 +124,49 @@ export async function getTransferReport(params: TransferReportParams) {
                 totalInCost,
                 netStockCostDelta: Math.round((totalInCost - totalOutCost) * 100) / 100,
             },
-            branchRecords: records.map(r => ({
-                id: r.id,
-                transferNumber: r.transferNumber,
-                direction: r.direction as 'OUT' | 'IN',
-                branchName: r.branchName,
-                sourceTransferNo: r.sourceTransferNo,
-                warehouseName: r.warehouse.name,
-                status: r.status,
-                totalAmount: Number(r.totalAmount),
-                notes: r.notes,
-                createdByName: r.createdBy.name,
-                cancelledByName: r.cancelledBy?.name || null,
-                cancelReason: r.cancelReason,
-                createdAt: r.createdAt.toISOString(),
-                totalQty: roundQty(r.items.reduce((s, it) => s + Number(it.quantity || 0), 0)),
-                items: r.items.map(it => ({
-                    id: it.id,
+            branchItems: itemRecords.map(it => {
+                const doc = it.branchTransfer;
+                return {
+                    itemId: it.id,
+                    transferId: doc.id,
+                    transferNumber: doc.transferNumber,
+                    direction: doc.direction as 'OUT' | 'IN',
+                    branchName: doc.branchName,
+                    sourceTransferNo: doc.sourceTransferNo,
+                    warehouseName: it.warehouse?.name || doc.warehouse.name,
+                    status: doc.status,
+                    notes: doc.notes,
+                    createdByName: doc.createdBy.name,
+                    cancelledByName: doc.cancelledBy?.name || null,
+                    cancelReason: doc.cancelReason,
+                    createdAt: doc.createdAt.toISOString(),
                     productCode: it.product.code,
                     productName: it.product.name,
                     unit: it.product.unit,
-                    quantity: it.quantity,
+                    quantity: roundQty(it.quantity),
                     unitCost: Number(it.unitCost),
                     totalCost: Number(it.totalCost),
                     lotNo: it.lotNo,
-                    notes: it.notes,
-                })),
-            })),
+                    itemNotes: it.notes,
+                };
+            }),
         };
     }
 
-    // Mode: Intra-branch Warehouse Transfers (StockTransfer)
-    const whWhere: Record<string, unknown> = {
+    // Mode: Intra-branch Warehouse Transfers (StockTransfer) — flat item rows
+    const whDocBaseWhere: Record<string, unknown> = {
         deletedAt: null,
         ...(status ? { status } : {}),
         ...(dateRange ? { createdAt: dateRange } : {}),
     };
+    const whDocKpiWhere: Record<string, unknown> = { ...whDocBaseWhere };
+    const whItemWhere: Record<string, unknown> = {
+        stockTransfer: whDocBaseWhere,
+    };
 
     if (search) {
         const tokens = search.split(/\s+/).filter(Boolean);
-        whWhere.AND = tokens.map(tok => ({
+        whDocKpiWhere.AND = tokens.map(tok => ({
             OR: [
                 { transferNumber: { contains: tok, mode: 'insensitive' } },
                 { fromWarehouse: { name: { contains: tok, mode: 'insensitive' } } },
@@ -167,61 +186,76 @@ export async function getTransferReport(params: TransferReportParams) {
                 },
             ],
         }));
+
+        whItemWhere.AND = tokens.map(tok => ({
+            OR: [
+                { stockTransfer: { transferNumber: { contains: tok, mode: 'insensitive' } } },
+                { stockTransfer: { fromWarehouse: { name: { contains: tok, mode: 'insensitive' } } } },
+                { stockTransfer: { toWarehouse: { name: { contains: tok, mode: 'insensitive' } } } },
+                { stockTransfer: { notes: { contains: tok, mode: 'insensitive' } } },
+                { product: { name: { contains: tok, mode: 'insensitive' } } },
+                { product: { code: { contains: tok, mode: 'insensitive' } } },
+            ],
+        }));
     }
 
-    const [whRecords, total, approvedCount, pendingCount, cancelledCount] = await Promise.all([
-        prisma.stockTransfer.findMany({
-            where: whWhere,
+    const [whItemRecords, totalItems, totalDocs, approvedCount, pendingCount, cancelledCount] = await Promise.all([
+        prisma.stockTransferItem.findMany({
+            where: whItemWhere,
             include: {
-                fromWarehouse: { select: { name: true } },
-                toWarehouse: { select: { name: true } },
-                createdBy: { select: { name: true } },
-                cancelledBy: { select: { name: true } },
-                items: {
+                product: { select: { code: true, name: true, unit: true, cost: true } },
+                stockTransfer: {
                     include: {
-                        product: { select: { code: true, name: true, unit: true, cost: true } },
+                        fromWarehouse: { select: { name: true } },
+                        toWarehouse: { select: { name: true } },
+                        createdBy: { select: { name: true } },
+                        cancelledBy: { select: { name: true } },
                     },
                 },
             },
-            orderBy: { createdAt: 'desc' },
+            orderBy: [
+                { stockTransfer: { createdAt: 'desc' } },
+                { id: 'asc' },
+            ],
             ...(params.exportAll ? {} : { skip: (page - 1) * perPage, take: perPage }),
         }),
-        prisma.stockTransfer.count({ where: whWhere }),
-        prisma.stockTransfer.count({ where: { ...whWhere, status: 'APPROVED' } }),
-        prisma.stockTransfer.count({ where: { ...whWhere, status: 'PENDING' } }),
-        prisma.stockTransfer.count({ where: { ...whWhere, status: 'CANCELLED' } }),
+        prisma.stockTransferItem.count({ where: whItemWhere }),
+        prisma.stockTransfer.count({ where: whDocKpiWhere }),
+        prisma.stockTransfer.count({ where: { ...whDocKpiWhere, status: 'APPROVED' } }),
+        prisma.stockTransfer.count({ where: { ...whDocKpiWhere, status: 'PENDING' } }),
+        prisma.stockTransfer.count({ where: { ...whDocKpiWhere, status: 'CANCELLED' } }),
     ]);
 
     return {
         mode: 'warehouse' as const,
-        total,
-        totalPages: params.exportAll ? 1 : Math.ceil(total / perPage),
+        total: totalItems,
+        totalPages: params.exportAll ? 1 : Math.max(1, Math.ceil(totalItems / perPage)),
         warehouseSummary: {
-            totalDocs: total,
+            totalDocs,
             approvedCount,
             pendingCount,
             cancelledCount,
         },
-        warehouseRecords: whRecords.map(tf => ({
-            id: tf.id,
-            transferNumber: tf.transferNumber,
-            fromWarehouseName: tf.fromWarehouse.name,
-            toWarehouseName: tf.toWarehouse.name,
-            status: tf.status,
-            notes: tf.notes,
-            createdByName: tf.createdBy.name,
-            cancelledByName: tf.cancelledBy?.name || null,
-            cancelReason: tf.cancelReason,
-            createdAt: tf.createdAt.toISOString(),
-            totalQty: roundQty(tf.items.reduce((s, it) => s + Number(it.quantity || 0), 0)),
-            items: tf.items.map(it => ({
-                id: it.id,
+        warehouseItems: whItemRecords.map(it => {
+            const tf = it.stockTransfer;
+            return {
+                itemId: it.id,
+                transferId: tf.id,
+                transferNumber: tf.transferNumber,
+                fromWarehouseName: tf.fromWarehouse.name,
+                toWarehouseName: tf.toWarehouse.name,
+                status: tf.status,
+                notes: tf.notes,
+                createdByName: tf.createdBy.name,
+                cancelledByName: tf.cancelledBy?.name || null,
+                cancelReason: tf.cancelReason,
+                createdAt: tf.createdAt.toISOString(),
                 productCode: it.product.code,
                 productName: it.product.name,
                 unit: it.product.unit,
-                quantity: it.quantity,
+                quantity: roundQty(it.quantity),
                 estimatedUnitCost: Number(it.product.cost || 0),
-            })),
-        })),
+            };
+        }),
     };
 }

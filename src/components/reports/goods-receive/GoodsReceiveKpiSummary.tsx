@@ -44,10 +44,17 @@ export default function GoodsReceiveKpiSummary({ summary }: GoodsReceiveKpiSumma
 
             {/* 3. Net Purchase Amount & Payment Breakdown */}
             <div className="bg-white rounded-xl border border-emerald-100 shadow-xs p-4">
-                <p className="text-gray-500 text-xs">ยอดซื้อสุทธิ (หลังหักส่วนลด)</p>
+                <p className="text-gray-500 text-xs">
+                    {summary.vatTotal > 0 ? 'ยอดซื้อสุทธิ (รวม VAT)' : 'ยอดซื้อสุทธิ (หลังหักส่วนลด)'}
+                </p>
                 <p className="text-lg font-bold text-emerald-600 mt-1">
                     {formatCurrency(summary.netAmount)}
                 </p>
+                {summary.vatTotal > 0 && (
+                    <p className="text-[11px] text-indigo-600 font-medium mt-0.5 tabular-nums">
+                        ทุนสินค้าก่อน VAT {formatCurrency(summary.netBeforeVatAmount)} · VAT +{formatCurrency(summary.vatTotal)}
+                    </p>
+                )}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] mt-1.5">
                     <span className="text-emerald-600">
                         ✅ จ่ายแล้ว {formatCurrency(summary.paidNetAmount)}

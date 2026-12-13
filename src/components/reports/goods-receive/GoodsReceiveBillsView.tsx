@@ -40,6 +40,7 @@ export default function GoodsReceiveBillsView({
                                     <th className="text-left py-2.5 px-3 font-semibold">สินค้าในบิล</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ยอดก่อนลด</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ส่วนลด</th>
+                                    <th className="text-right py-2.5 px-3 font-semibold">VAT</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ยอดสุทธิ</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ค่ารถ</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ค่าลง</th>
@@ -98,6 +99,18 @@ export default function GoodsReceiveBillsView({
                                                 </div>
                                             ) : (
                                                 '-'
+                                            )}
+                                        </td>
+                                        <td className="py-2.5 px-3 text-right text-indigo-600 whitespace-nowrap">
+                                            {bill.vatAmount > 0 ? (
+                                                <div>
+                                                    <div>+{formatCurrency(bill.vatAmount)}</div>
+                                                    <div className="text-[10px] text-gray-400">
+                                                        ก่อน VAT {formatCurrency(bill.netBeforeVat)}
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <span className="text-gray-300">-</span>
                                             )}
                                         </td>
                                         <td className="py-2.5 px-3 text-right font-bold text-gray-800 whitespace-nowrap">

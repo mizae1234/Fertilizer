@@ -161,7 +161,24 @@ export async function createSaleReturn(data: {
                     return sum + Math.round((ri.quantity / saleItem.quantity) * Number(saleItem.points));
                 }, 0);
 
-                const newTotalAmount = Math.max(0, Number(sale.totalAmount) - totalAmount);
+                const saleVatRate = Number(sale.vatRate || 0);
+                const oldVatAmount = Number(sale.vatAmount || 0);
+                const netBeforeVatBeforeReturn = Math.max(
+                    0,
+                    Math.round((Number(sale.totalAmount) - oldVatAmount) * 100) / 100
+                );
+                const nextNetBeforeVat = Math.max(
+                    0,
+                    Math.round((netBeforeVatBeforeReturn - totalAmount) * 100) / 100
+                );
+                const nextVatAmount =
+                    saleVatRate > 0
+                        ? Math.round(nextNetBeforeVat * (saleVatRate / 100) * 100) / 100
+                        : 0;
+                const newTotalAmount =
+                    saleVatRate > 0
+                        ? Math.round((nextNetBeforeVat + nextVatAmount) * 100) / 100
+                        : Math.max(0, Math.round((Number(sale.totalAmount) - totalAmount) * 100) / 100);
 
                 // Check remaining debt balance after this return
                 const [debtPayments, debtInterests] = await Promise.all([
@@ -188,6 +205,7 @@ export async function createSaleReturn(data: {
                     where: { id: data.saleId },
                     data: {
                         totalAmount: newTotalAmount,
+                        ...(saleVatRate > 0 ? { vatAmount: nextVatAmount } : {}),
                         totalPoints: { decrement: returnPoints },
                         ...(isPaidOff && (sale.paymentMethod === 'CREDIT' || sale.paymentMethod === 'SPLIT')
                             ? { paymentMethod: 'PAID' }

@@ -6,6 +6,7 @@ import { createGoodsReceive } from '@/app/actions/goods-receive';
 import AlertModal from '@/components/AlertModal';
 import GrDiscountField from '@/components/goods-receive/GrDiscountField';
 import GrBillSummaryCard from '@/components/goods-receive/GrBillSummaryCard';
+import GrBrandBulkLoader from '@/components/goods-receive/GrBrandBulkLoader';
 import {
     computeGrBillTotals,
     computeEffectiveGrItemUnitCost,
@@ -233,6 +234,7 @@ export default function NewGoodsReceivePage() {
     const [notes, setNotes] = useState('');
     const [billDiscountMode, setBillDiscountMode] = useState<DiscountMode>('AMOUNT');
     const [billDiscount, setBillDiscount] = useState('');
+    const [vatRate, setVatRate] = useState<number>(0);
     const [defaultWarehouseId, setDefaultWarehouseId] = useState('');
     const [alertModal, setAlertModal] = useState<{ open: boolean; message: string; type: 'success' | 'error' | 'warning' | 'info'; title?: string }>({ open: false, message: '', type: 'info' });
     const showAlert = useCallback((message: string, type: 'success' | 'error' | 'warning' | 'info' = 'info', title?: string) => {
@@ -283,6 +285,39 @@ export default function NewGoodsReceivePage() {
         setItems(updated);
     };
 
+    const existingProductIds = new Set(items.map(i => i.productId).filter(Boolean));
+    const zeroQuantityCount = items.filter(i => i.productId && (!i.quantity || i.quantity <= 0)).length;
+
+    const handleLoadBrandProducts = (brandProducts: Product[], brandName: string) => {
+        if (!defaultWarehouseId && warehouses.length === 0) {
+            showAlert('ไม่พบคลังสินค้าในระบบ', 'warning', 'แจ้งเตือน');
+            return;
+        }
+        const whId = defaultWarehouseId || warehouses[0]?.id || '';
+        if (brandProducts.length === 0) {
+            showAlert(`สินค้ายี่ห้อ "${brandName}" อยู่ในรายการครบทุกตัวแล้ว`, 'info', 'แจ้งเตือน');
+            return;
+        }
+        const newRows: LineItem[] = brandProducts.map(p => ({
+            productId: p.id,
+            productName: p.name,
+            productCode: p.code,
+            warehouseId: whId,
+            quantity: 0,
+            unitCost: 0,
+            discountMode: 'AMOUNT',
+            discountInput: '',
+            lotNo: '',
+            mfgDate: '',
+            expDate: '',
+        }));
+        setItems(prev => [...prev.filter(i => i.productId), ...newRows]);
+    };
+
+    const handleClearZeroQuantityRows = () => {
+        setItems(prev => prev.filter(i => !i.productId || i.quantity > 0));
+    };
+
     const normalizedItems = items.map(item => {
         const lineGross = Math.max(0, Math.round(item.quantity * item.unitCost * 100) / 100);
         const { amount, percent } = resolveDiscountInputToFields(item.discountMode, item.discountInput, lineGross);
@@ -300,21 +335,22 @@ export default function NewGoodsReceivePage() {
     const billTotals = computeGrBillTotals(
         normalizedItems,
         resolvedBillDisc.amount,
-        resolvedBillDisc.percent
+        resolvedBillDisc.percent,
+        vatRate
     );
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!vendorId) { showAlert('กรุณาเลือกผู้ขาย/โรงงาน/บริษัท', 'warning', 'ข้อมูลไม่ครบ'); return; }
         const validItems = normalizedItems.filter(i => i.productId && i.warehouseId && i.quantity > 0);
-        if (validItems.length === 0) { showAlert('กรุณาเพิ่มรายการสินค้า', 'warning', 'ข้อมูลไม่ครบ'); return; }
+        if (validItems.length === 0) { showAlert('กรุณาระบุจำนวนสินค้าที่นำเข้ามากกว่า 0 อย่างน้อย 1 รายการ', 'warning', 'ข้อมูลไม่ครบ'); return; }
 
         const validPreBillSub = validItems.reduce(
             (sum, i) => sum + Math.max(0, Math.round(i.quantity * i.unitCost * 100) / 100 - i.itemDiscount),
             0
         );
         const validBillDisc = resolveDiscountInputToFields(billDiscountMode, billDiscount, validPreBillSub);
-        const submitTotals = computeGrBillTotals(validItems, validBillDisc.amount, validBillDisc.percent);
+        const submitTotals = computeGrBillTotals(validItems, validBillDisc.amount, validBillDisc.percent, vatRate);
 
         setLoading(true);
         try {
@@ -329,6 +365,7 @@ export default function NewGoodsReceivePage() {
                 notes: notes || undefined,
                 discount: submitTotals.discount,
                 discountPercent: submitTotals.discountPercent,
+                vatRate: submitTotals.vatRate,
                 items: validItems.map(i => ({
                     productId: i.productId,
                     warehouseId: i.warehouseId,
@@ -444,13 +481,28 @@ export default function NewGoodsReceivePage() {
                         <div>
                             <h2 className="text-sm font-semibold text-gray-700">รายการสินค้า</h2>
                             {items.length > 0 && (
-                                <p className="text-xs text-gray-400 mt-0.5">{items.length} รายการ</p>
+                                <p className="text-xs text-gray-400 mt-0.5">
+                                    ทั้งหมด {items.length} แถว
+                                    {zeroQuantityCount > 0 && (
+                                        <span className="ml-1.5 text-emerald-600 font-medium">
+                                            • กรอกจำนวนแล้ว {items.filter(i => i.productId && i.quantity > 0).length} รายการ
+                                        </span>
+                                    )}
+                                </p>
                             )}
                         </div>
                         <button type="button" onClick={addItem} className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors">
                             + เพิ่มรายการ
                         </button>
                     </div>
+
+                    <GrBrandBulkLoader
+                        products={products}
+                        existingProductIds={existingProductIds}
+                        zeroQuantityCount={zeroQuantityCount}
+                        onLoadBrandProducts={handleLoadBrandProducts}
+                        onClearZeroQuantityRows={handleClearZeroQuantityRows}
+                    />
 
                     {items.length === 0 ? (
                         <div className="text-center py-10 border-2 border-dashed border-gray-200 rounded-xl">
@@ -468,8 +520,16 @@ export default function NewGoodsReceivePage() {
                                 const lineCalc = billTotals.lines[idx];
                                 const netUnitCost = computeEffectiveGrItemUnitCost(normalizedItems[idx], billTotals.discountRatio);
                                 const hasAnyDiscountOnLine = lineCalc.itemDiscount > 0 || (billTotals.discount > 0 && item.unitCost > 0);
+                                const isZeroSkipRow = Boolean(item.productId && (!item.quantity || item.quantity <= 0));
                                 return (
-                                    <div key={idx} className="p-3 sm:p-4 bg-gray-50 rounded-xl space-y-2.5">
+                                    <div
+                                        key={idx}
+                                        className={`p-3 sm:p-4 rounded-xl space-y-2.5 transition-colors ${
+                                            isZeroSkipRow
+                                                ? 'bg-gray-50/60 border border-dashed border-gray-200 opacity-75'
+                                                : 'bg-gray-50 border border-emerald-100/80'
+                                        }`}
+                                    >
                                         {/* ─── Desktop: clean 2-level row ─── */}
                                         <div className="hidden sm:block space-y-2">
                                             <div className="flex items-start gap-3">
@@ -488,10 +548,11 @@ export default function NewGoodsReceivePage() {
                                                         value={item.quantity}
                                                         onChange={(e) => updateItem(idx, 'quantity', parseFloat(e.target.value) || 0)}
                                                         onFocus={(e) => e.target.select()}
-                                                        className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-right tabular-nums bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                        min="0.0001"
+                                                        className={`w-full px-3 py-2 rounded-lg border text-sm text-right tabular-nums bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                                            item.quantity > 0 ? 'border-emerald-300 font-semibold text-emerald-800' : 'border-gray-200 text-gray-500'
+                                                        }`}
+                                                        min="0"
                                                         step="any"
-                                                        required
                                                     />
                                                 </div>
                                                 {user?.role === 'ADMIN' && (
@@ -506,7 +567,6 @@ export default function NewGoodsReceivePage() {
                                                                 className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-right tabular-nums font-medium bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                                                 min="0"
                                                                 step="0.01"
-                                                                required
                                                             />
                                                         </div>
                                                         <div className="w-40 lg:w-44 shrink-0">
@@ -620,10 +680,11 @@ export default function NewGoodsReceivePage() {
                                                         value={item.quantity}
                                                         onChange={(e) => updateItem(idx, 'quantity', parseFloat(e.target.value) || 0)}
                                                         onFocus={(e) => e.target.select()}
-                                                        className="w-full px-3 py-2.5 rounded-lg border border-gray-200 text-sm text-right tabular-nums bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                                        min="0.0001"
+                                                        className={`w-full px-3 py-2.5 rounded-lg border text-sm text-right tabular-nums bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                                            item.quantity > 0 ? 'border-emerald-300 font-semibold text-emerald-800' : 'border-gray-200 text-gray-500'
+                                                        }`}
+                                                        min="0"
                                                         step="any"
-                                                        required
                                                     />
                                                 </div>
                                                 {user?.role === 'ADMIN' && (
@@ -637,7 +698,6 @@ export default function NewGoodsReceivePage() {
                                                             className="w-full px-3 py-2.5 rounded-lg border border-gray-200 text-sm text-right tabular-nums font-medium bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                                             min="0"
                                                             step="0.01"
-                                                            required
                                                         />
                                                     </div>
                                                 )}
@@ -750,6 +810,8 @@ export default function NewGoodsReceivePage() {
                                 billDiscountValue={billDiscount}
                                 onBillDiscountModeChange={setBillDiscountMode}
                                 onBillDiscountValueChange={setBillDiscount}
+                                vatRate={vatRate}
+                                onVatRateChange={setVatRate}
                             />
                         </div>
                     )}

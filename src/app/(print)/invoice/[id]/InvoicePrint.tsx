@@ -8,6 +8,8 @@ interface SaleData {
     status: string;
     totalAmount: number;
     discount: number;
+    vatRate?: number;
+    vatAmount?: number;
     paymentMethod: string;
     creditDueDate: string | null;
     payments: { method: string; amount: number; dueDate?: string }[] | null;
@@ -180,23 +182,47 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
     const totalPrintSheets = totalPages * copyLabels.length;
 
     // Render Closing Summary and Signatures (shown on last page)
-    const renderClosingBlock = () => (
+    const renderClosingBlock = () => {
+        const vatAmt = Math.max(0, Number(sale.vatAmount || 0));
+        const vatPct = Number(sale.vatRate || 0) || 7;
+        const netBeforeVat = Math.max(0, Math.round((sale.totalAmount - vatAmt) * 100) / 100);
+        const grossBeforeDiscount = Math.round((netBeforeVat + (sale.discount || 0)) * 100) / 100;
+        const hasExclusiveVat = vatAmt > 0;
+        const showLegacyInclusiveVat = !hasExclusiveVat && Boolean(template?.showVat);
+
+        return (
         <div style={{ paddingTop: 4 }}>
-            {/* Discount Summary */}
-            {sale.discount > 0 && (
+            {/* Discount & Exclusive VAT Summary */}
+            {(sale.discount > 0 || hasExclusiveVat) && (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
                     <table style={{ borderCollapse: 'collapse', width: 280 }}>
                         <tbody>
                             <tr>
                                 <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#666' }}>ยอดรวมสินค้า</td>
-                                <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', width: 90 }}>{formatCurrency(sale.totalAmount + sale.discount)}</td>
+                                <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', width: 90 }}>{formatCurrency(grossBeforeDiscount)}</td>
                             </tr>
-                            <tr>
-                                <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#dc2626' }}>ส่วนลด</td>
-                                <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#dc2626' }}>-{formatCurrency(sale.discount)}</td>
-                            </tr>
+                            {sale.discount > 0 && (
+                                <tr>
+                                    <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#dc2626' }}>ส่วนลด</td>
+                                    <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#dc2626' }}>-{formatCurrency(sale.discount)}</td>
+                                </tr>
+                            )}
+                            {hasExclusiveVat && (
+                                <>
+                                    {sale.discount > 0 && (
+                                        <tr>
+                                            <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#666' }}>มูลค่าหลังส่วนลด (ก่อน VAT)</td>
+                                            <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right' }}>{formatCurrency(netBeforeVat)}</td>
+                                        </tr>
+                                    )}
+                                    <tr>
+                                        <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#4f46e5', fontWeight: 600 }}>ภาษีมูลค่าเพิ่ม VAT {vatPct}%</td>
+                                        <td style={{ padding: '2px 8px', fontSize: 11, textAlign: 'right', color: '#4f46e5', fontWeight: 600 }}>+{formatCurrency(vatAmt)}</td>
+                                    </tr>
+                                </>
+                            )}
                             <tr style={{ borderTop: '1px solid #ccc' }}>
-                                <td style={{ padding: '3px 8px', fontSize: 12, textAlign: 'right', fontWeight: 700 }}>ยอดสุทธิ</td>
+                                <td style={{ padding: '3px 8px', fontSize: 12, textAlign: 'right', fontWeight: 700 }}>{hasExclusiveVat ? 'รวมทั้งสิ้น' : 'ยอดสุทธิ'}</td>
                                 <td style={{ padding: '3px 8px', fontSize: 12, textAlign: 'right', fontWeight: 700 }}>{formatCurrency(sale.totalAmount)}</td>
                             </tr>
                         </tbody>
@@ -220,8 +246,8 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
                 </div>
             )}
 
-            {/* VAT Summary */}
-            {template?.showVat && (
+            {/* Legacy Inclusive VAT Summary (only when bill has no exclusive vatAmount and template.showVat is enabled) */}
+            {showLegacyInclusiveVat && (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 5 }}>
                     <table style={{ borderCollapse: 'collapse', width: 280 }}>
                         <tbody>
@@ -281,7 +307,8 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
                 </div>
             </div>
         </div>
-    );
+        );
+    };
 
     return (
         <>

@@ -27,6 +27,35 @@ export async function POST(req: NextRequest) {
     }
 }
 
+// PATCH — rename an existing product group
+export async function PATCH(req: NextRequest) {
+    try {
+        const { id, name } = await req.json();
+        if (!id) {
+            return NextResponse.json({ error: 'ไม่พบรหัสหมวดหมู่' }, { status: 400 });
+        }
+        const trimmed = name?.trim();
+        if (!trimmed) {
+            return NextResponse.json({ error: 'กรุณาระบุชื่อหมวดหมู่' }, { status: 400 });
+        }
+        const updated = await prisma.productGroup.update({
+            where: { id },
+            data: { name: trimmed },
+        });
+        return NextResponse.json(updated);
+    } catch (error: unknown) {
+        if (
+            error &&
+            typeof error === 'object' &&
+            'code' in error &&
+            (error as { code: string }).code === 'P2002'
+        ) {
+            return NextResponse.json({ error: 'ชื่อหมวดหมู่ซ้ำกับที่มีอยู่แล้ว' }, { status: 409 });
+        }
+        return NextResponse.json({ error: 'ไม่สามารถแก้ไขชื่อหมวดหมู่ได้' }, { status: 500 });
+    }
+}
+
 // DELETE — delete a product group
 export async function DELETE(req: NextRequest) {
     try {

@@ -19,6 +19,8 @@ export interface PaymentChannelSummary {
 
 export interface SalesOverviewData {
     totalAmount: number;
+    vatTotal?: number;
+    netBeforeVat?: number;
     totalCount: number;
     byWarehouse: SalesWarehouseBreakdown[];
     byPaymentMethod: {
@@ -95,6 +97,11 @@ export default function SalesOverviewSection({
                     </p>
                     <p className="text-emerald-100 text-xs mt-1">
                         จากทั้งหมด <strong>{salesData.totalCount.toLocaleString()}</strong> บิล
+                        {(salesData.vatTotal || 0) > 0 && (
+                            <span className="ml-2 bg-white/15 px-2 py-0.5 rounded text-[11px] font-medium">
+                                ก่อน VAT {formatCurrency(salesData.netBeforeVat || 0)} · VAT +{formatCurrency(salesData.vatTotal || 0)}
+                            </span>
+                        )}
                     </p>
                 </div>
                 <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex flex-col justify-center">

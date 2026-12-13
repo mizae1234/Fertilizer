@@ -88,6 +88,7 @@ export async function createGoodsReceive(data: {
     receivedDate?: string;
     discount?: number;
     discountPercent?: number | null;
+    vatRate?: number;
     items: {
         productId: string;
         warehouseId: string;
@@ -102,10 +103,11 @@ export async function createGoodsReceive(data: {
     userId: string;
 }) {
     await checkGoodsReceiveAccess(false);
-    const { discount, discountPercent, netTotalAmount, lines } = computeGrBillTotals(
+    const { discount, discountPercent, vatRate, vatAmount, netTotalAmount, lines } = computeGrBillTotals(
         data.items,
         data.discount,
-        data.discountPercent
+        data.discountPercent,
+        data.vatRate
     );
 
     // Validate user exists
@@ -123,6 +125,8 @@ export async function createGoodsReceive(data: {
             status: 'PENDING',
             discount,
             discountPercent,
+            vatRate,
+            vatAmount,
             totalAmount: netTotalAmount,
             notes: data.notes,
             createdById: data.userId,
@@ -157,6 +161,7 @@ export async function updateGoodsReceive(id: string, data: {
     receivedDate?: string;
     discount?: number;
     discountPercent?: number | null;
+    vatRate?: number;
     items: {
         productId: string;
         warehouseId: string;
@@ -179,11 +184,13 @@ export async function updateGoodsReceive(id: string, data: {
     const resolvedRawDiscountPercent = data.discountPercent !== undefined
         ? data.discountPercent
         : (data.discount !== undefined ? null : existing.discountPercent);
+    const resolvedRawVatRate = data.vatRate !== undefined ? data.vatRate : existing.vatRate;
 
-    const { discount, discountPercent, netTotalAmount, lines } = computeGrBillTotals(
+    const { discount, discountPercent, vatRate, vatAmount, netTotalAmount, lines } = computeGrBillTotals(
         data.items,
         resolvedRawDiscount,
-        resolvedRawDiscountPercent
+        resolvedRawDiscountPercent,
+        resolvedRawVatRate
     );
 
     await prisma.$transaction(async (tx) => {
@@ -200,6 +207,8 @@ export async function updateGoodsReceive(id: string, data: {
                 notes: data.notes || null,
                 discount,
                 discountPercent,
+                vatRate,
+                vatAmount,
                 totalAmount: netTotalAmount,
                 items: {
                     create: data.items.map((item, idx) => {

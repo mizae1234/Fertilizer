@@ -164,6 +164,7 @@ export async function updateSale(id: string, data: {
     customerId?: string | null;
     notes?: string | null;
     billDiscount?: number;
+    vatRate?: number;
     creditDueDate?: string | null;
     userId: string;
     items: {
@@ -202,7 +203,13 @@ export async function updateSale(id: string, data: {
     const itemDiscountsTotal = Math.round(data.items.reduce((s, i) => s + (i.itemDiscount || 0), 0) * 100) / 100;
     const billDiscount = data.billDiscount || 0;
     const totalDiscount = Math.round((itemDiscountsTotal + billDiscount) * 100) / 100;
-    const totalAmount = Math.max(0, Math.round((subtotal - totalDiscount) * 100) / 100);
+    const netBeforeVat = Math.max(0, Math.round((subtotal - totalDiscount) * 100) / 100);
+    const resolvedVatRate =
+        data.vatRate !== undefined
+            ? Math.max(0, Math.round((Number(data.vatRate) || 0) * 100) / 100)
+            : Number(existing.vatRate || 0);
+    const vatAmount = resolvedVatRate > 0 ? Math.round(netBeforeVat * (resolvedVatRate / 100) * 100) / 100 : 0;
+    const totalAmount = Math.round((netBeforeVat + vatAmount) * 100) / 100;
     const totalPoints = Math.floor(data.items.reduce((s, i) => s + Math.floor(i.points || 0), 0));
 
     // Resolve updated creditDueDate
@@ -291,6 +298,9 @@ export async function updateSale(id: string, data: {
     }
     if (totalDiscount !== Number(existing.discount)) {
         changes.discount = { old: Number(existing.discount), new: totalDiscount };
+    }
+    if (vatAmount !== Number(existing.vatAmount || 0)) {
+        changes.vatAmount = { old: Number(existing.vatAmount || 0), new: vatAmount };
     }
     changes.oldItems = existing.items.map(i => ({
         product: i.product.name, qty: Math.max(0, roundQty(i.quantity - (returnedByItemId.get(i.id) || 0))), price: Number(i.unitPrice),
@@ -472,6 +482,8 @@ export async function updateSale(id: string, data: {
                 totalAmount,
                 totalPoints,
                 discount: totalDiscount,
+                vatRate: resolvedVatRate,
+                vatAmount,
                 ...(nextDueDate !== undefined ? { creditDueDate: nextDueDate } : {}),
                 ...(updatedPayments ? { payments: updatedPayments } : {}),
                 ...(nextPaymentMethod ? { paymentMethod: nextPaymentMethod } : {}),

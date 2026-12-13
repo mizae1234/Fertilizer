@@ -71,6 +71,8 @@ export async function GET(
                                 status: true,
                                 discount: true,
                                 discountPercent: true,
+                                vatRate: true,
+                                vatAmount: true,
                                 totalAmount: true,
                                 notes: true,
                                 cancelReason: true,

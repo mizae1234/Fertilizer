@@ -73,6 +73,7 @@ export default function GoodsReceiveVendorsView({
                                     <th className="text-right py-2.5 px-3 font-semibold">จำนวนหน่วยรวม</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ยอดก่อนลด</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ส่วนลดรวม</th>
+                                    <th className="text-right py-2.5 px-3 font-semibold">VAT</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ยอดซื้อสุทธิ</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ค้างจ่าย</th>
                                     <th className="text-right py-2.5 px-3 font-semibold">ค่ารถ + ค่าลง</th>
@@ -121,6 +122,9 @@ export default function GoodsReceiveVendorsView({
                                                         ? `-${formatCurrency(v.discountAmount)}`
                                                         : '-'}
                                                 </td>
+                                                <td className="py-2.5 px-3 text-right text-indigo-600 whitespace-nowrap">
+                                                    {v.vatTotal > 0 ? `+${formatCurrency(v.vatTotal)}` : '-'}
+                                                </td>
                                                 <td className="py-2.5 px-3 text-right font-bold text-emerald-700 whitespace-nowrap">
                                                     {formatCurrency(v.netAmount)}
                                                 </td>
@@ -152,7 +156,7 @@ export default function GoodsReceiveVendorsView({
 
                                             {isExpanded && (
                                                 <tr>
-                                                    <td colSpan={10} className="bg-gray-50/80 px-4 py-3">
+                                                    <td colSpan={11} className="bg-gray-50/80 px-4 py-3">
                                                         {loadingVendorId === v.vendorId ? (
                                                             <p className="text-xs text-gray-400 py-3 text-center">
                                                                 กำลังโหลดรายการบิลของ {v.vendorName}...
@@ -171,6 +175,7 @@ export default function GoodsReceiveVendorsView({
                                                                             <th className="py-2 px-3 text-left">วันที่รับ</th>
                                                                             <th className="py-2 px-3 text-left">รายการสินค้า</th>
                                                                             <th className="py-2 px-3 text-right">ส่วนลด</th>
+                                                                            <th className="py-2 px-3 text-right">VAT</th>
                                                                             <th className="py-2 px-3 text-right">ยอดสุทธิ</th>
                                                                             <th className="py-2 px-3 text-center">สถานะจ่าย</th>
                                                                         </tr>
@@ -204,6 +209,11 @@ export default function GoodsReceiveVendorsView({
                                                                                 <td className="py-2 px-3 text-right text-amber-600 whitespace-nowrap">
                                                                                     {b.discountAmount > 0
                                                                                         ? `-${formatCurrency(b.discountAmount)}`
+                                                                                        : '-'}
+                                                                                </td>
+                                                                                <td className="py-2 px-3 text-right text-indigo-600 whitespace-nowrap">
+                                                                                    {b.vatAmount > 0
+                                                                                        ? `+${formatCurrency(b.vatAmount)}`
                                                                                         : '-'}
                                                                                 </td>
                                                                                 <td className="py-2 px-3 text-right font-semibold text-gray-800 whitespace-nowrap">

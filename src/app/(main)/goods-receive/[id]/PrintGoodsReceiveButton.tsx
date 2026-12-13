@@ -16,6 +16,8 @@ interface GoodsReceiveData {
     cancelReason?: string | null;
     discount?: number | string;
     discountPercent?: number | string | null;
+    vatRate?: number | string;
+    vatAmount?: number | string;
     totalAmount: number | string;
     notes: string | null;
     vendor: { name: string; phone: string | null; lineId: string | null };
@@ -63,7 +65,7 @@ export default function PrintGoodsReceiveButton({ id }: { id: string }) {
             const dateStr = receivedDate.toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
 
             const isStaff = user?.role === 'STAFF';
-            const billTotals = computeGrBillTotals(data.items, data.discount, data.discountPercent);
+            const billTotals = computeGrBillTotals(data.items, data.discount, data.discountPercent, data.vatRate);
             const hasAnyItemDiscount = billTotals.itemDiscountTotal > 0;
 
             // Build HTML content
@@ -177,8 +179,18 @@ export default function PrintGoodsReceiveButton({ id }: { id: string }) {
             </div>
             ` : ''}
             ` : ''}
+            ${billTotals.vatAmount > 0 ? `
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:#4b5563;margin-bottom:3px;">
+                <span>มูลค่าหลังส่วนลด (ก่อน VAT):</span>
+                <span>${formatCurrency(billTotals.netBeforeVat)}</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:#4f46e5;margin-bottom:4px;">
+                <span>ภาษีมูลค่าเพิ่ม (VAT ${billTotals.vatRate}%):</span>
+                <span>+${formatCurrency(billTotals.vatAmount)}</span>
+            </div>
+            ` : ''}
             <div style="display:flex;justify-content:space-between;font-weight:700;">
-                <span>${billTotals.totalDiscount > 0 ? 'มูลค่าสุทธิ:' : 'มูลค่ารวม:'}</span>
+                <span>${billTotals.vatAmount > 0 ? 'ยอดสุทธิรวม VAT:' : billTotals.totalDiscount > 0 ? 'มูลค่าสุทธิ:' : 'มูลค่ารวม:'}</span>
                 <span style="color:#059669;">${formatCurrency(Number(data.totalAmount))}</span>
             </div>
         </div>

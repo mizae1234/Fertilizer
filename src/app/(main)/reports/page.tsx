@@ -325,6 +325,10 @@ function SalesTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }) {
     const handleExportSales = () => {
         if (!salesData) return;
         const rows: Record<string, unknown>[] = salesData.byWarehouse.map(w => ({ 'คลังสินค้า': w.warehouseName, 'ยอดขาย': w.totalAmount, 'จำนวนบิล': w.count }));
+        if ((salesData.vatTotal || 0) > 0) {
+            rows.push({ 'คลังสินค้า': 'ยอดขายก่อน VAT', 'ยอดขาย': salesData.netBeforeVat || 0, 'จำนวนบิล': salesData.totalCount });
+            rows.push({ 'คลังสินค้า': 'ภาษีขาย (VAT)', 'ยอดขาย': salesData.vatTotal || 0, 'จำนวนบิล': salesData.totalCount });
+        }
         rows.push({ 'คลังสินค้า': 'รวมทั้งสิ้น', 'ยอดขาย': salesData.totalAmount, 'จำนวนบิล': salesData.totalCount });
         if ((salesData as any).byPaymentMethod) {
             const pm = (salesData as any).byPaymentMethod;
@@ -1476,7 +1480,13 @@ function FinancialTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
     const handleExportPnl = () => {
         if (!pnlData) return;
         const rows = [
-            { 'รายการ': 'รายได้จากการขาย', 'จำนวน': pnlData.revenue },
+            ...(pnlData.salesVatAmount > 0
+                ? [
+                      { 'รายการ': 'ยอดขายรวม VAT', 'จำนวน': pnlData.grossSalesInclVat },
+                      { 'รายการ': 'หัก ภาษีขาย VAT (ไม่นำมาคิดกำไร)', 'จำนวน': -pnlData.salesVatAmount },
+                  ]
+                : []),
+            { 'รายการ': pnlData.salesVatAmount > 0 ? 'รายได้จากการขายสุทธิ (ก่อน VAT)' : 'รายได้จากการขาย', 'จำนวน': pnlData.revenue },
             { 'รายการ': 'ต้นทุนขาย (COGS)', 'จำนวน': -pnlData.cogs },
             { 'รายการ': 'กำไรขั้นต้น', 'จำนวน': pnlData.grossProfit },
             ...pnlData.expenseByCategory.map(e => ({ 'รายการ': `ค่าใช้จ่าย: ${e.category}`, 'จำนวน': -e.amount })),
@@ -1496,7 +1506,7 @@ function FinancialTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
         const filtered = q ? pnlDetail.byBill.filter(b => b.saleNumber.toLowerCase().includes(q) || b.customer.toLowerCase().includes(q) || (b.createdByName || '').toLowerCase().includes(q)) : pnlDetail.byBill;
         exportToExcel(filtered.map(b => ({
             'เลขที่บิล': b.saleNumber, 'ลูกค้า': b.customer, 'ผู้ทำรายการ': b.createdByName || '-', 'วันที่': formatDate(b.createdAt),
-            'รายการ': b.itemCount, 'ยอดขาย': b.revenue, 'ต้นทุน': b.cogs,
+            'รายการ': b.itemCount, 'ยอดขาย (ไม่รวม VAT)': b.revenue, 'ภาษีขาย VAT': b.vatAmount || 0, 'ต้นทุน': b.cogs,
             'กำไร': b.profit, 'Margin%': Math.round(b.margin * 100) / 100,
         })), `PnL_รายบิล_${dateFrom || 'all'}_${dateTo || 'all'}`);
     };
@@ -1570,7 +1580,13 @@ function FinancialTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
                                 <p className="text-white/70 text-xs mt-1">Margin {pnlData.netMargin.toFixed(1)}%</p>
                             </div>
                             <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 space-y-3">
-                                <Row label="รายได้จากการขาย" value={`+${formatCurrency(pnlData.revenue)}`} color="text-emerald-600" />
+                                {pnlData.salesVatAmount > 0 && (
+                                    <>
+                                        <Row label="ยอดขายรวม VAT (ยอดรับชำระจริง)" value={formatCurrency(pnlData.grossSalesInclVat)} color="text-gray-600" />
+                                        <Row label="หัก ภาษีขาย VAT (ไม่นำมาคิดกำไร)" value={`-${formatCurrency(pnlData.salesVatAmount)}`} color="text-indigo-600" />
+                                    </>
+                                )}
+                                <Row label={pnlData.salesVatAmount > 0 ? 'รายได้จากการขายสุทธิ (ก่อน VAT)' : 'รายได้จากการขาย'} value={`+${formatCurrency(pnlData.revenue)}`} color="text-emerald-600" />
                                 <Row label="ต้นทุนขาย (COGS)" value={`-${formatCurrency(pnlData.cogs)}`} color="text-red-600" />
                                 <Row label="กำไรขั้นต้น" value={formatCurrency(pnlData.grossProfit)} bold sub={`${pnlData.grossMargin.toFixed(1)}%`} />
                                 <Row label="ค่าใช้จ่าย" value={`-${formatCurrency(pnlData.expenses)}`} color="text-red-600" />
@@ -1668,7 +1684,14 @@ function FinancialTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
                                                                 <td className="py-1.5 px-2 text-gray-500 text-xs">{b.createdByName || '-'}</td>
                                                                 <td className="py-1.5 px-2 text-gray-400 text-xs">{formatDate(b.createdAt)}</td>
                                                                 <td className="py-1.5 px-2 text-right text-gray-500">{b.itemCount}</td>
-                                                                <td className="py-1.5 px-2 text-right text-emerald-600 font-medium">{formatCurrency(b.revenue)}</td>
+                                                                <td className="py-1.5 px-2 text-right text-emerald-600 font-medium">
+                                                                    {formatCurrency(b.revenue)}
+                                                                    {(b.vatAmount || 0) > 0 && (
+                                                                        <div className="text-[10px] text-indigo-500 font-normal">
+                                                                            +VAT {formatCurrency(b.vatAmount)}
+                                                                        </div>
+                                                                    )}
+                                                                </td>
                                                                 <td className="py-1.5 px-2 text-right text-gray-500">{formatCurrency(b.cogs)}</td>
                                                                 <td className={`py-1.5 px-2 text-right font-semibold ${b.profit >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{formatCurrency(b.profit)}</td>
                                                                 <td className={`py-1.5 px-2 text-right text-xs ${b.margin >= 20 ? 'text-emerald-600' : b.margin >= 0 ? 'text-orange-500' : 'text-red-600'}`}>{b.margin.toFixed(1)}%</td>

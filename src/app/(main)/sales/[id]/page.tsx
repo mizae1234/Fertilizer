@@ -33,7 +33,7 @@ interface DebtPaymentData {
 
 interface SaleDetail {
     id: string; saleNumber: string; status: string;
-    totalAmount: string; discount: string; totalPoints: number; createdAt: string;
+    totalAmount: string; discount: string; vatRate?: string | number; vatAmount?: string | number; totalPoints: number; createdAt: string;
     customerId: string | null;
     notes: string | null;
     paymentMethod: string | null;
@@ -196,6 +196,7 @@ export default function SaleDetailPage() {
     const [editNotes, setEditNotes] = useState<string>('');
     const [editBillDiscountMode, setEditBillDiscountMode] = useState<DiscountMode>('AMOUNT');
     const [editBillDiscountInput, setEditBillDiscountInput] = useState<string>('');
+    const [editVatRate, setEditVatRate] = useState<number>(0);
     const [editCreditDueDate, setEditCreditDueDate] = useState<string>('');
     const [saving, setSaving] = useState(false);
 
@@ -294,6 +295,7 @@ export default function SaleDetailPage() {
         const initialBillDisc = Math.max(0, roundMoney(totalDiscount - itemDiscountsSum));
         setEditBillDiscountMode('AMOUNT');
         setEditBillDiscountInput(initialBillDisc > 0 ? String(initialBillDisc) : '');
+        setEditVatRate(Number(sale.vatRate) > 0 ? Number(sale.vatRate) : 0);
 
         // Build already-returned quantities per saleItemId so editing uses net remaining quantities!
         const returnedMap = new Map<string, number>();
@@ -472,6 +474,7 @@ export default function SaleDetailPage() {
                     conversionRate: i.conversionRate || 1,
                 })),
                 billDiscount: resolvedBillDisc,
+                vatRate: editVatRate,
                 userId: user.userId,
             });
             if (updated) {
@@ -577,11 +580,16 @@ export default function SaleDetailPage() {
         editAfterItemSubtotal
     ).amount;
     const editTotalDiscount = roundMoney(editItemDiscountsTotal + editBillDiscount);
+    const editNetBeforeVat = Math.max(0, roundMoney(editSubtotal - editTotalDiscount));
+    const editVatAmount = editVatRate > 0 ? roundMoney(editNetBeforeVat * (editVatRate / 100)) : 0;
+    const viewVatRate = Number(sale.vatRate || 0);
+    const viewVatAmount = Number(sale.vatAmount || 0);
     const totalAmount = isEditing
-        ? editSubtotal - editTotalDiscount
+        ? roundMoney(editNetBeforeVat + editVatAmount)
         : Number(sale.totalAmount);
     const discount = Number(sale.discount || 0);
-    const subtotal = totalAmount + discount;
+    const viewNetBeforeVat = Math.max(0, roundMoney(Number(sale.totalAmount) - viewVatAmount));
+    const subtotal = roundMoney(viewNetBeforeVat + discount);
     const totalPoints = isEditing
         ? items.reduce((s, i) => s + i.points, 0)
         : sale.totalPoints;
@@ -954,17 +962,35 @@ export default function SaleDetailPage() {
                                 })}
                             </tbody>
                             <tfoot>
-                                {discount > 0 && (<>
+                                {(discount > 0 || viewVatAmount > 0) && (<>
                                     <tr className="border-t border-gray-200">
-                                        <td colSpan={5} className="px-4 py-2 text-right text-sm text-gray-600">ยอดรวมก่อนส่วนลด</td>
+                                        <td colSpan={5} className="px-4 py-2 text-right text-sm text-gray-600">ยอดรวมสินค้า</td>
                                         <td className="px-4 py-2 text-right text-sm text-gray-600">{formatCurrency(subtotal)}</td>
                                         <td></td>
                                     </tr>
-                                    <tr>
-                                        <td colSpan={5} className="px-4 py-2 text-right text-sm text-red-500 font-medium">ส่วนลด</td>
-                                        <td className="px-4 py-2 text-right text-sm text-red-500 font-medium">-{formatCurrency(discount)}</td>
-                                        <td></td>
-                                    </tr>
+                                    {discount > 0 && (
+                                        <tr>
+                                            <td colSpan={5} className="px-4 py-2 text-right text-sm text-red-500 font-medium">ส่วนลด</td>
+                                            <td className="px-4 py-2 text-right text-sm text-red-500 font-medium">-{formatCurrency(discount)}</td>
+                                            <td></td>
+                                        </tr>
+                                    )}
+                                    {viewVatAmount > 0 && (
+                                        <>
+                                            {discount > 0 && (
+                                                <tr>
+                                                    <td colSpan={5} className="px-4 py-2 text-right text-sm text-gray-600">ยอดก่อน VAT</td>
+                                                    <td className="px-4 py-2 text-right text-sm text-gray-600">{formatCurrency(viewNetBeforeVat)}</td>
+                                                    <td></td>
+                                                </tr>
+                                            )}
+                                            <tr>
+                                                <td colSpan={5} className="px-4 py-2 text-right text-sm text-indigo-600 font-medium">ภาษีมูลค่าเพิ่ม (VAT {viewVatRate || 7}%)</td>
+                                                <td className="px-4 py-2 text-right text-sm text-indigo-600 font-medium">+{formatCurrency(viewVatAmount)}</td>
+                                                <td></td>
+                                            </tr>
+                                        </>
+                                    )}
                                 </>)}
                                 <tr className="border-t-2 border-gray-200">
                                     <td colSpan={5} className="px-4 py-3 text-right text-sm font-semibold text-gray-800">รวมทั้งสิ้น</td>
@@ -1161,6 +1187,35 @@ export default function SaleDetailPage() {
                         />
                     </div>
 
+                    {/* VAT Selector */}
+                    <div className="flex items-center justify-between gap-3 mb-3 pb-3 border-b border-gray-100">
+                        <label className="text-sm text-indigo-700 font-medium shrink-0">🧾 ภาษีมูลค่าเพิ่ม (VAT)</label>
+                        <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+                            {[
+                                { rate: 0, label: '0% (ไม่มี VAT)' },
+                                { rate: 7, label: 'VAT 7%' },
+                            ].map((opt) => {
+                                const active = editVatRate === opt.rate;
+                                return (
+                                    <button
+                                        key={opt.rate}
+                                        type="button"
+                                        onClick={() => setEditVatRate(opt.rate)}
+                                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                                            active
+                                                ? opt.rate > 0
+                                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                                    : 'bg-gray-800 text-white shadow-xs'
+                                                : 'text-gray-500 hover:text-gray-700'
+                                        }`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
                     {/* Totals breakdown */}
                     <div className="space-y-1 mb-4">
                         <div className="flex justify-between text-sm text-gray-600">
@@ -1178,6 +1233,18 @@ export default function SaleDetailPage() {
                                 <span>ส่วนลดทั้งบิล</span>
                                 <span>-{formatCurrency(editBillDiscount)}</span>
                             </div>
+                        )}
+                        {editVatAmount > 0 && (
+                            <>
+                                <div className="flex justify-between text-sm text-gray-600">
+                                    <span>มูลค่าหลังส่วนลด (ก่อน VAT)</span>
+                                    <span>{formatCurrency(editNetBeforeVat)}</span>
+                                </div>
+                                <div className="flex justify-between text-sm text-indigo-600 font-medium">
+                                    <span>ภาษีมูลค่าเพิ่ม (VAT {editVatRate}%)</span>
+                                    <span>+{formatCurrency(editVatAmount)}</span>
+                                </div>
+                            </>
                         )}
                         <div className="flex justify-between font-bold text-lg pt-2 border-t border-gray-200">
                             <span className="text-gray-800">รวมทั้งสิ้น</span>

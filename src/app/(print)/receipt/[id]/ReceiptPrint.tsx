@@ -19,6 +19,8 @@ interface Sale {
     createdAt: string;
     totalAmount: number;
     discount: number;
+    vatRate?: number;
+    vatAmount?: number;
     payments: { method: string; amount: number; chequeNo?: string }[];
     notes: string | null;
     debtPaid: number;
@@ -217,20 +219,44 @@ export default function ReceiptPrint({ sale, template, cashReceived }: { sale: S
 
                 {/* Totals */}
                 <div style={{ fontSize: baseFontSize }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>รวมเงิน</span>
-                        <span style={{ fontWeight: 'bold' }}>{formatCurrency(sale.totalAmount + sale.discount)}</span>
-                    </div>
-                    {sale.discount > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>ส่วนลด</span>
-                            <span>-{formatCurrency(sale.discount)}</span>
-                        </div>
-                    )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: titleFontSize, marginTop: '2px', marginBottom: '2px' }}>
-                        <span>รวมทั้งสิ้น</span>
-                        <span>{formatCurrency(sale.totalAmount)}</span>
-                    </div>
+                    {(() => {
+                        const vatAmt = Math.max(0, Number(sale.vatAmount || 0));
+                        const vatPct = Number(sale.vatRate || 0) || 7;
+                        const netBeforeVat = Math.max(0, Math.round((sale.totalAmount - vatAmt) * 100) / 100);
+                        const grossSubtotal = Math.round((netBeforeVat + sale.discount) * 100) / 100;
+                        return (
+                            <>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span>รวมเงิน</span>
+                                    <span style={{ fontWeight: 'bold' }}>{formatCurrency(grossSubtotal)}</span>
+                                </div>
+                                {sale.discount > 0 && (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <span>ส่วนลด</span>
+                                        <span>-{formatCurrency(sale.discount)}</span>
+                                    </div>
+                                )}
+                                {vatAmt > 0 && (
+                                    <>
+                                        {sale.discount > 0 && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                                <span>ยอดก่อน VAT</span>
+                                                <span>{formatCurrency(netBeforeVat)}</span>
+                                            </div>
+                                        )}
+                                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                            <span>VAT {vatPct}%</span>
+                                            <span>+{formatCurrency(vatAmt)}</span>
+                                        </div>
+                                    </>
+                                )}
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: titleFontSize, marginTop: '2px', marginBottom: '2px' }}>
+                                    <span>รวมทั้งสิ้น</span>
+                                    <span>{formatCurrency(sale.totalAmount)}</span>
+                                </div>
+                            </>
+                        );
+                    })()}
 
                     {/* Payment breakdown */}
                     {(sale.payments || []).map((p, i) => {

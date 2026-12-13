@@ -15,6 +15,9 @@ export default function ProductGroupsPage() {
     const [loading, setLoading] = useState(true);
     const [newName, setNewName] = useState('');
     const [adding, setAdding] = useState(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingName, setEditingName] = useState('');
+    const [savingEdit, setSavingEdit] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<ProductGroup | null>(null);
     const [alertModal, setAlertModal] = useState<{ open: boolean; message: string; type: 'success' | 'error'; title?: string }>({ open: false, message: '', type: 'success' });
 
@@ -46,6 +49,41 @@ export default function ProductGroupsPage() {
         } catch (e) {
             setAlertModal({ open: true, message: (e as Error).message, type: 'error', title: 'เกิดข้อผิดพลาด' });
         } finally { setAdding(false); }
+    };
+
+    const startEdit = (group: ProductGroup) => {
+        setEditingId(group.id);
+        setEditingName(group.name);
+    };
+
+    const cancelEdit = () => {
+        setEditingId(null);
+        setEditingName('');
+    };
+
+    const handleSaveEdit = async (id: string) => {
+        const trimmed = editingName.trim();
+        if (!trimmed) return;
+        setSavingEdit(true);
+        try {
+            const res = await fetch('/api/product-groups', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id, name: trimmed }),
+            });
+            if (!res.ok) {
+                const err = await res.json();
+                throw new Error(err.error || 'ไม่สามารถแก้ไขได้');
+            }
+            setEditingId(null);
+            setEditingName('');
+            setAlertModal({ open: true, message: 'แก้ไขชื่อหมวดหมู่สำเร็จ', type: 'success', title: 'สำเร็จ' });
+            await loadGroups();
+        } catch (e) {
+            setAlertModal({ open: true, message: (e as Error).message, type: 'error', title: 'เกิดข้อผิดพลาด' });
+        } finally {
+            setSavingEdit(false);
+        }
     };
 
     const handleDelete = async () => {
@@ -103,21 +141,70 @@ export default function ProductGroupsPage() {
                     </div>
                 ) : (
                     <div className="divide-y divide-gray-50">
-                        {groups.map(g => (
-                            <div key={g.id} className="px-5 py-4 flex items-center gap-4 hover:bg-gray-50 transition-colors">
-                                <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-lg">📦</div>
-                                <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-semibold text-gray-800">{g.name}</p>
-                                    <p className="text-xs text-gray-400">{g._count.products} สินค้า</p>
+                        {groups.map(g => {
+                            const isEditing = editingId === g.id;
+                            return (
+                                <div key={g.id} className="px-5 py-4 flex items-center gap-3 sm:gap-4 hover:bg-gray-50 transition-colors">
+                                    <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-lg shrink-0">📦</div>
+                                    {isEditing ? (
+                                        <div className="flex-1 flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+                                            <input
+                                                type="text"
+                                                value={editingName}
+                                                onChange={e => setEditingName(e.target.value)}
+                                                onKeyDown={e => {
+                                                    if (e.key === 'Enter') handleSaveEdit(g.id);
+                                                    if (e.key === 'Escape') cancelEdit();
+                                                }}
+                                                autoFocus
+                                                className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-emerald-300 focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none text-sm"
+                                            />
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSaveEdit(g.id)}
+                                                    disabled={savingEdit || !editingName.trim()}
+                                                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-50 transition-colors"
+                                                >
+                                                    {savingEdit ? '...' : 'บันทึก'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={cancelEdit}
+                                                    disabled={savingEdit}
+                                                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors"
+                                                >
+                                                    ยกเลิก
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="flex-1 min-w-0">
+                                                <p className="text-sm font-semibold text-gray-800 truncate">{g.name}</p>
+                                                <p className="text-xs text-gray-400">{g._count.products} สินค้า</p>
+                                            </div>
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => startEdit(g)}
+                                                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 transition-colors"
+                                                >
+                                                    ✏️ แก้ไข
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setDeleteTarget(g)}
+                                                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-500 bg-red-50 hover:bg-red-100 transition-colors"
+                                                >
+                                                    ลบ
+                                                </button>
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
-                                <button
-                                    onClick={() => setDeleteTarget(g)}
-                                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-500 bg-red-50 hover:bg-red-100 transition-colors"
-                                >
-                                    ลบ
-                                </button>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </div>

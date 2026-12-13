@@ -79,6 +79,8 @@ interface ProductGoodsReceiveItem {
         status: string;
         discount?: number | string;
         discountPercent?: number | string | null;
+        vatRate?: number | string;
+        vatAmount?: number | string;
         totalAmount?: number | string;
         notes: string | null;
         cancelReason?: string | null;
@@ -1387,7 +1389,11 @@ export default function ProductDetailPage() {
                                                         </td>
                                                         {user?.role === 'ADMIN' && (() => {
                                                             const rawUnit = Number(item.unitCost);
-                                                            const headerNet = Number(item.goodsReceive.totalAmount ?? 0);
+                                                            const headerNet = Math.max(
+                                                                0,
+                                                                Number(item.goodsReceive.totalAmount ?? 0) -
+                                                                    Number(item.goodsReceive.vatAmount ?? 0)
+                                                            );
                                                             const headerDisc = Number(item.goodsReceive.discount ?? 0);
                                                             const discRatio =
                                                                 headerDisc > 0 && headerNet + headerDisc > 0
@@ -1524,7 +1530,11 @@ export default function ProductDetailPage() {
                                                 </div>
                                                 {user?.role === 'ADMIN' && (() => {
                                                     const rawUnit = Number(item.unitCost);
-                                                    const headerNet = Number(item.goodsReceive.totalAmount ?? 0);
+                                                    const headerNet = Math.max(
+                                                        0,
+                                                        Number(item.goodsReceive.totalAmount ?? 0) -
+                                                            Number(item.goodsReceive.vatAmount ?? 0)
+                                                    );
                                                     const headerDisc = Number(item.goodsReceive.discount ?? 0);
                                                     const discRatio =
                                                         headerDisc > 0 && headerNet + headerDisc > 0

@@ -32,7 +32,7 @@ export async function getSalesOverview(dateFrom?: string, dateTo?: string) {
     const [totalSales, salesByWarehouse, dailySales, paymentSales] = await Promise.all([
         prisma.sale.aggregate({
             where,
-            _sum: { totalAmount: true },
+            _sum: { totalAmount: true, vatAmount: true },
             _count: true,
         }),
 
@@ -120,8 +120,14 @@ export async function getSalesOverview(dateFrom?: string, dateTo?: string) {
         : [];
     const warehouseMap = new Map(warehouses.map(w => [w.id, w.name]));
 
+    const grossTotalAmount = Number(totalSales._sum.totalAmount || 0);
+    const totalVatAmount = Math.round(Number(totalSales._sum.vatAmount || 0) * 100) / 100;
+    const netBeforeVatAmount = Math.max(0, Math.round((grossTotalAmount - totalVatAmount) * 100) / 100);
+
     return {
-        totalAmount: Number(totalSales._sum.totalAmount || 0),
+        totalAmount: grossTotalAmount,
+        vatTotal: totalVatAmount,
+        netBeforeVat: netBeforeVatAmount,
         totalCount: totalSales._count || 0,
         byWarehouse: salesByWarehouse.map(s => ({
             warehouseId: s.warehouseId,
@@ -160,6 +166,8 @@ export async function getSalesDetail(dateFrom?: string, dateTo?: string) {
             id: true,
             saleNumber: true,
             totalAmount: true,
+            vatRate: true,
+            vatAmount: true,
             paymentMethod: true,
             createdAt: true,
             customer: { select: { name: true } },
@@ -210,6 +218,8 @@ export async function getSalesDetail(dateFrom?: string, dateTo?: string) {
             saleNumber: s.saleNumber,
             customer: s.customer?.name || 'ลูกค้าทั่วไป',
             totalAmount: Number(s.totalAmount),
+            vatRate: Number(s.vatRate || 0),
+            vatAmount: Number(s.vatAmount || 0),
             paymentMethod: s.paymentMethod,
             createdAt: s.createdAt.toISOString(),
             items: adjustedItems,

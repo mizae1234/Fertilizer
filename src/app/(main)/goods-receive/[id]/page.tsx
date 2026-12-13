@@ -8,6 +8,7 @@ import ConfirmModal from '@/components/ConfirmModal';
 import AlertModal from '@/components/AlertModal';
 import GrDiscountField from '@/components/goods-receive/GrDiscountField';
 import GrBillSummaryCard from '@/components/goods-receive/GrBillSummaryCard';
+import GrBrandBulkLoader from '@/components/goods-receive/GrBrandBulkLoader';
 import {
     computeGrBillTotals,
     computeEffectiveGrItemUnitCost,
@@ -47,6 +48,8 @@ interface GRDetail {
     status: string;
     discount?: number | string;
     discountPercent?: number | string | null;
+    vatRate?: number | string;
+    vatAmount?: number | string;
     totalAmount: number | string;
     notes: string | null;
     receivedDate: string;
@@ -191,6 +194,7 @@ export default function GoodsReceiveDetailPage() {
     const [notes, setNotes] = useState('');
     const [billDiscountMode, setBillDiscountMode] = useState<DiscountMode>('AMOUNT');
     const [billDiscount, setBillDiscount] = useState('');
+    const [vatRate, setVatRate] = useState<number>(0);
     const [items, setItems] = useState<GRItem[]>([]);
     const [vendorSearchText, setVendorSearchText] = useState('');
     const [showVendorDropdown, setShowVendorDropdown] = useState(false);
@@ -234,6 +238,7 @@ export default function GoodsReceiveDetailPage() {
                     ? String(Number(data.discount))
                     : ''
         );
+        setVatRate(Number(data.vatRate) > 0 ? Number(data.vatRate) : 0);
         setItems(data.items.map(item => {
             const hasItemPct = item.itemDiscountPercent != null && Number(item.itemDiscountPercent) > 0;
             return {
@@ -352,10 +357,46 @@ export default function GoodsReceiveDetailPage() {
         billDiscount,
         pendingPreBillSubtotal
     );
+    const existingProductIds = new Set(items.map(i => i.productId).filter(Boolean));
+    const zeroQuantityCount = items.filter(i => i.productId && (!i.quantity || i.quantity <= 0)).length;
+
+    const handleLoadBrandProducts = (brandProducts: Product[], brandName: string) => {
+        const defaultWh = warehouses[0];
+        if (!defaultWh) return;
+        if (brandProducts.length === 0) {
+            showAlert(`สินค้ายี่ห้อ "${brandName}" อยู่ในรายการครบทุกตัวแล้ว`, 'warning', 'แจ้งเตือน');
+            return;
+        }
+        const newRows: GRItem[] = brandProducts.map(p => ({
+            productId: p.id,
+            productName: p.name,
+            productCode: p.code,
+            productUnit: p.unit,
+            warehouseId: items[0]?.warehouseId || defaultWh.id,
+            warehouseName: items[0]?.warehouseName || defaultWh.name,
+            quantity: 0,
+            unitCost: 0,
+            discountMode: 'AMOUNT',
+            discountInput: '',
+            lotNo: '',
+            mfgDate: '',
+            expDate: '',
+        }));
+        setItems(prev => [...prev.filter(i => i.productId), ...newRows]);
+    };
+
+    const handleClearZeroQuantityRows = () => {
+        setItems(prev => {
+            const kept = prev.filter(i => !i.productId || i.quantity > 0);
+            return kept.length > 0 ? kept : prev.slice(0, 1);
+        });
+    };
+
     const pendingBillTotals = computeGrBillTotals(
         normalizedPendingItems,
         resolvedPendingBillDisc.amount,
-        resolvedPendingBillDisc.percent
+        resolvedPendingBillDisc.percent,
+        vatRate
     );
     const total = pendingBillTotals.netTotalAmount;
 
@@ -367,7 +408,7 @@ export default function GoodsReceiveDetailPage() {
             0
         );
         const validBillDisc = resolveDiscountInputToFields(billDiscountMode, billDiscount, validPreBillSub);
-        const submitTotals = computeGrBillTotals(validItems, validBillDisc.amount, validBillDisc.percent);
+        const submitTotals = computeGrBillTotals(validItems, validBillDisc.amount, validBillDisc.percent, vatRate);
 
         return {
             vendorId,
@@ -376,6 +417,7 @@ export default function GoodsReceiveDetailPage() {
             notes: notes || undefined,
             discount: submitTotals.discount,
             discountPercent: submitTotals.discountPercent,
+            vatRate: submitTotals.vatRate,
             items: validItems.map(i => ({
                 productId: i.productId,
                 warehouseId: i.warehouseId,
@@ -716,7 +758,17 @@ export default function GoodsReceiveDetailPage() {
 
                 {isPending ? (
                     /* Editable Items */
-                    <div className="divide-y divide-gray-50">
+                    <div>
+                        <div className="px-4 sm:px-6 pt-3">
+                            <GrBrandBulkLoader
+                                products={products}
+                                existingProductIds={existingProductIds}
+                                zeroQuantityCount={zeroQuantityCount}
+                                onLoadBrandProducts={handleLoadBrandProducts}
+                                onClearZeroQuantityRows={handleClearZeroQuantityRows}
+                            />
+                        </div>
+                        <div className="divide-y divide-gray-50">
                         {items.map((item, idx) => {
                             const productCostMethod = gr?.items.find(i => i.productId === item.productId)?.product?.costMethod;
                             const currentMethod = costMethodOverrides[item.productId] ?? productCostMethod ?? 'LAST';
@@ -754,10 +806,12 @@ export default function GoodsReceiveDetailPage() {
                                     <div className="w-24 lg:w-28 shrink-0">
                                         <label className="text-xs text-gray-400 mb-1 block">จำนวน</label>
                                         <input
-                                            type="number" min={0.0001} step="any" value={item.quantity}
+                                            type="number" min={0} step="any" value={item.quantity}
                                             onFocus={e => e.target.select()}
                                             onChange={e => updateItem(idx, 'quantity', parseFloat(e.target.value) || 0)}
-                                            className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm text-right tabular-nums focus:ring-2 focus:ring-emerald-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                            className={`w-full px-3 py-2 rounded-xl border text-sm text-right tabular-nums focus:ring-2 focus:ring-emerald-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                                item.quantity > 0 ? 'border-emerald-300 font-semibold text-emerald-800' : 'border-gray-200 text-gray-500'
+                                            }`}
                                         />
                                     </div>
                                     {/* Unit Cost & Item Discount */}
@@ -872,10 +926,11 @@ export default function GoodsReceiveDetailPage() {
                             </div>
                             );
                         })}
+                        </div>
                     </div>
                 ) : (() => {
                     /* Read-only Items Table */
-                    const readOnlyTotals = computeGrBillTotals(gr.items, gr.discount, gr.discountPercent);
+                    const readOnlyTotals = computeGrBillTotals(gr.items, gr.discount, gr.discountPercent, gr.vatRate);
                     const hasAnyItemDiscount = readOnlyTotals.itemDiscountTotal > 0;
                     return (
                     <>
@@ -1012,10 +1067,12 @@ export default function GoodsReceiveDetailPage() {
                                 billDiscountValue={billDiscount}
                                 onBillDiscountModeChange={setBillDiscountMode}
                                 onBillDiscountValueChange={setBillDiscount}
+                                vatRate={vatRate}
+                                onVatRateChange={setVatRate}
                             />
                         ) : (
                             <GrBillSummaryCard
-                                totals={computeGrBillTotals(gr.items, gr.discount, gr.discountPercent)}
+                                totals={computeGrBillTotals(gr.items, gr.discount, gr.discountPercent, gr.vatRate)}
                                 isCancelled={isCancelled}
                             />
                         )}

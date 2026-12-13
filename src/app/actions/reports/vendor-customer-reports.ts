@@ -291,6 +291,7 @@ export async function getVendorCustomerReport(
                     id: true,
                     createdAt: true,
                     totalAmount: true,
+                    vatAmount: true,
                     discount: true,
                     customerId: true,
                     customer: {
@@ -385,8 +386,12 @@ export async function getVendorCustomerReport(
 
         const effectiveSoldUnitPrice =
             si.quantity > 0 ? Number(si.totalPrice) / si.quantity : Number(si.unitPrice);
+        const saleNetBeforeVat = Math.max(
+            0,
+            roundMoney(Number(si.sale.totalAmount) - Number(si.sale.vatAmount || 0))
+        );
         const saleHeaderRatio = resolveSaleHeaderDiscountRatio(
-            Number(si.sale.totalAmount),
+            saleNetBeforeVat,
             Number(si.sale.discount)
         );
         const lineNetSales = roundMoney(
@@ -657,6 +662,7 @@ export async function getCustomerVendorProductBreakdown(
                 select: {
                     id: true,
                     totalAmount: true,
+                    vatAmount: true,
                     discount: true,
                     saleReturns: {
                         select: { items: { select: { saleItemId: true, quantity: true } } },
@@ -705,8 +711,12 @@ export async function getCustomerVendorProductBreakdown(
         const baseQty = roundQty(remaining * rate);
         const effectiveUnitPrice =
             si.quantity > 0 ? Number(si.totalPrice) / si.quantity : Number(si.unitPrice);
+        const saleNetBeforeVat = Math.max(
+            0,
+            roundMoney(Number(si.sale.totalAmount) - Number(si.sale.vatAmount || 0))
+        );
         const ratio = resolveSaleHeaderDiscountRatio(
-            Number(si.sale.totalAmount),
+            saleNetBeforeVat,
             Number(si.sale.discount)
         );
         const netSales = roundMoney(remaining * effectiveUnitPrice * ratio);

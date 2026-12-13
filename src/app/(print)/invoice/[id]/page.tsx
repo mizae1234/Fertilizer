@@ -62,6 +62,8 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         ...sale,
         totalAmount: Number(sale.totalAmount),
         discount: Number(sale.discount || 0),
+        vatRate: Number(sale.vatRate || 0),
+        vatAmount: Number(sale.vatAmount || 0),
         debtPaid: sale.debtPayments.reduce((s, p) => s + Number(p.amount), 0),
         items: adjustedItems.map(item => ({
             ...item,

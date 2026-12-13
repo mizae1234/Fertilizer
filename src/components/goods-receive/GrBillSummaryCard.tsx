@@ -13,6 +13,8 @@ interface GrBillSummaryCardProps {
     billDiscountValue?: string;
     onBillDiscountModeChange?: (nextMode: DiscountMode) => void;
     onBillDiscountValueChange?: (nextValue: string) => void;
+    vatRate?: number;
+    onVatRateChange?: (nextRate: number) => void;
 }
 
 /**
@@ -31,6 +33,8 @@ export default function GrBillSummaryCard({
     billDiscountValue = '',
     onBillDiscountModeChange,
     onBillDiscountValueChange,
+    vatRate = 0,
+    onVatRateChange,
 }: GrBillSummaryCardProps) {
     const {
         grossSubtotal,
@@ -39,8 +43,12 @@ export default function GrBillSummaryCard({
         discount,
         discountPercent,
         totalDiscount,
+        netBeforeVat,
+        vatRate: computedVatRate,
+        vatAmount,
         netTotalAmount,
     } = totals;
+    const effectiveVatRate = editable ? vatRate : computedVatRate;
 
     if (editable) {
         return (
@@ -87,13 +95,61 @@ export default function GrBillSummaryCard({
                             </p>
                         )}
                         <p className="text-[11px] text-gray-400">
-                            * ระบบจะหักส่วนลดเข้าต้นทุนสุทธิของสินค้าให้อัตโนมัติเมื่ออนุมัติ
+                            * ต้นทุนสุทธิของสินค้าคิดจากยอดหลังหักส่วนลด (ไม่รวม VAT)
                         </p>
                     </div>
                 )}
 
+                {/* VAT Selector (Default 0%, selectable 7%) */}
+                <div className="flex items-center justify-between gap-3 pt-1">
+                    <label className="text-sm font-medium text-indigo-700 shrink-0">
+                        ภาษีมูลค่าเพิ่ม (VAT)
+                    </label>
+                    <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
+                        {[
+                            { rate: 0, label: '0% (ไม่มี VAT)' },
+                            { rate: 7, label: 'VAT 7%' },
+                        ].map((opt) => {
+                            const active = effectiveVatRate === opt.rate;
+                            return (
+                                <button
+                                    key={opt.rate}
+                                    type="button"
+                                    onClick={() => onVatRateChange?.(opt.rate)}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                                        active
+                                            ? opt.rate > 0
+                                                ? 'bg-indigo-600 text-white shadow-xs'
+                                                : 'bg-gray-800 text-white shadow-xs'
+                                            : 'text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    {opt.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                {vatAmount > 0 && (
+                    <div className="space-y-1 pt-1 text-sm">
+                        <div className="flex items-center justify-between text-gray-600">
+                            <span>มูลค่าหลังส่วนลด (ก่อน VAT)</span>
+                            <span className="font-medium tabular-nums">
+                                {formatCurrency(netBeforeVat)}
+                            </span>
+                        </div>
+                        <div className="flex items-center justify-between text-indigo-600 font-medium">
+                            <span>ภาษีมูลค่าเพิ่ม (VAT {effectiveVatRate}%)</span>
+                            <span className="tabular-nums">+{formatCurrency(vatAmount)}</span>
+                        </div>
+                    </div>
+                )}
+
                 <div className="pt-2 border-t border-gray-200 flex items-center justify-between">
-                    <span className="text-sm font-semibold text-gray-700">มูลค่าสุทธิ</span>
+                    <span className="text-sm font-semibold text-gray-700">
+                        {vatAmount > 0 ? 'ยอดสุทธิรวม VAT' : 'มูลค่าสุทธิ'}
+                    </span>
                     <span className="text-xl font-bold text-emerald-600 tabular-nums">
                         {formatCurrency(netTotalAmount)}
                     </span>
@@ -137,13 +193,30 @@ export default function GrBillSummaryCard({
                 </>
             )}
 
+            {vatAmount > 0 && (
+                <>
+                    <div className="flex justify-between items-center text-sm text-gray-600">
+                        <span>มูลค่าหลังส่วนลด (ก่อน VAT)</span>
+                        <span className="tabular-nums">{formatCurrency(netBeforeVat)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm font-medium text-indigo-600">
+                        <span>ภาษีมูลค่าเพิ่ม (VAT {effectiveVatRate}%)</span>
+                        <span className="tabular-nums">+{formatCurrency(vatAmount)}</span>
+                    </div>
+                </>
+            )}
+
             <div
                 className={`flex justify-between items-center ${
-                    totalDiscount > 0 ? 'pt-1.5 border-t border-gray-200' : ''
+                    totalDiscount > 0 || vatAmount > 0 ? 'pt-1.5 border-t border-gray-200' : ''
                 }`}
             >
                 <span className="text-sm font-semibold text-gray-600">
-                    {totalDiscount > 0 ? 'มูลค่าสุทธิ' : 'มูลค่ารวม'}
+                    {vatAmount > 0
+                        ? 'ยอดสุทธิรวม VAT'
+                        : totalDiscount > 0
+                          ? 'มูลค่าสุทธิ'
+                          : 'มูลค่ารวม'}
                 </span>
                 <span
                     className={`text-lg font-bold tabular-nums ${

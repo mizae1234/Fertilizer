@@ -21,6 +21,7 @@ export async function createSaleFromPOS(data: {
     payments: { method: string; amount: number; dueDate?: string; bankAccountId?: string; chequeNo?: string }[];
     notes?: string;
     discount?: number;
+    vatRate?: number;
     cashReceived?: number;
     shiftId?: string;
 }) {
@@ -38,7 +39,10 @@ export async function createSaleFromPOS(data: {
         0
     );
     const billDiscount = data.discount || 0;
-    const totalAmount = Math.max(0, Math.round((subtotal - itemDiscountsTotal - billDiscount) * 100) / 100);
+    const netBeforeVat = Math.max(0, Math.round((subtotal - itemDiscountsTotal - billDiscount) * 100) / 100);
+    const vatRate = Math.max(0, Math.round((Number(data.vatRate) || 0) * 100) / 100);
+    const vatAmount = vatRate > 0 ? Math.round(netBeforeVat * (vatRate / 100) * 100) / 100 : 0;
+    const totalAmount = Math.round((netBeforeVat + vatAmount) * 100) / 100;
 
     // Validate payments sum
     const paymentSum = Math.round(data.payments.reduce((s, p) => s + p.amount, 0) * 100) / 100;
@@ -96,6 +100,8 @@ export async function createSaleFromPOS(data: {
                         totalAmount,
                         totalPoints,
                         discount: itemDiscountsTotal + billDiscount,
+                        vatRate,
+                        vatAmount,
                         paymentMethod,
                         creditDueDate: creditPayment?.dueDate ? new Date(creditPayment.dueDate) : null,
                         payments: data.payments as any,

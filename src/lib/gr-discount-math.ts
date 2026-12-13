@@ -32,9 +32,15 @@ export interface ComputedGrBillTotals {
     discountPercent: number | null;
     /** Total combined discount (itemDiscountTotal + discount) */
     totalDiscount: number;
-    /** Final net payable total (subtotal - discount) */
+    /** Net goods value after all discounts, BEFORE VAT (used as product cost base) */
+    netBeforeVat: number;
+    /** VAT percentage rate (e.g. 0 or 7) */
+    vatRate: number;
+    /** Computed exclusive VAT amount in THB: roundMoney(netBeforeVat * vatRate / 100) */
+    vatAmount: number;
+    /** Final payable bill total including VAT (netBeforeVat + vatAmount) */
     netTotalAmount: number;
-    /** Multiplier applied on post-item-discount line/unit cost: (subtotal - discount) / subtotal */
+    /** Multiplier applied on post-item-discount line/unit cost: (subtotal - discount) / subtotal (pre-VAT) */
     discountRatio: number;
     lines: ComputedGrLineTotals[];
 }
@@ -128,7 +134,8 @@ export function computeGrLineTotals(item: GrDiscountLineInput): ComputedGrLineTo
 export function computeGrBillTotals(
     items: GrDiscountLineInput[],
     rawDiscount?: NumericLike,
-    rawDiscountPercent?: NumericLike
+    rawDiscountPercent?: NumericLike,
+    rawVatRate?: NumericLike
 ): ComputedGrBillTotals {
     const lines = items.map(computeGrLineTotals);
     const grossSubtotal = roundMoney(lines.reduce((sum, l) => sum + l.lineGross, 0));
@@ -154,7 +161,11 @@ export function computeGrBillTotals(
     }
 
     const totalDiscount = roundMoney(itemDiscountTotal + discount);
-    const netTotalAmount = Math.max(0, roundMoney(subtotal - discount));
+    const netBeforeVat = Math.max(0, roundMoney(subtotal - discount));
+    const parsedVatRate = Math.max(0, roundMoney(Number(rawVatRate) || 0));
+    const vatRate = Number.isFinite(parsedVatRate) ? parsedVatRate : 0;
+    const vatAmount = vatRate > 0 ? roundMoney(netBeforeVat * (vatRate / 100)) : 0;
+    const netTotalAmount = roundMoney(netBeforeVat + vatAmount);
     const discountRatio = subtotal > 0 && discount > 0 ? (subtotal - discount) / subtotal : 1;
 
     return {
@@ -164,6 +175,9 @@ export function computeGrBillTotals(
         discount,
         discountPercent,
         totalDiscount,
+        netBeforeVat,
+        vatRate,
+        vatAmount,
         netTotalAmount,
         discountRatio,
         lines,

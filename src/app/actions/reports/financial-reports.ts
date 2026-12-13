@@ -328,7 +328,7 @@ export async function getPnLReport(dateFrom?: string, dateTo?: string) {
     };
 
     const [revenue, expenses, factoryReturns, withdrawals, branchTransfersOut, branchTransfersIn] = await Promise.all([
-        prisma.sale.aggregate({ where: saleWhere, _sum: { totalAmount: true }, _count: true }),
+        prisma.sale.aggregate({ where: saleWhere, _sum: { totalAmount: true, vatAmount: true }, _count: true }),
         prisma.expense.aggregate({ where: expenseWhere, _sum: { amount: true } }),
         prisma.factoryReturn.aggregate({ where: factoryReturnWhere, _sum: { totalAmount: true } }),
         prisma.stockWithdrawal.aggregate({ where: withdrawalWhere, _sum: { totalAmount: true } }),
@@ -379,7 +379,9 @@ export async function getPnLReport(dateFrom?: string, dateTo?: string) {
         }, 0);
     }
 
-    const revenueAmount = Number(revenue._sum.totalAmount || 0);
+    const grossSalesInclVat = Number(revenue._sum.totalAmount || 0);
+    const salesVatAmount = Math.round(Number(revenue._sum.vatAmount || 0) * 100) / 100;
+    const revenueAmount = Math.max(0, Math.round((grossSalesInclVat - salesVatAmount) * 100) / 100);
     const expenseAmount = Number(expenses._sum.amount || 0);
     const factoryReturnAmount = Number(factoryReturns._sum.totalAmount || 0);
     const withdrawalAmount = Number(withdrawals._sum.totalAmount || 0);
@@ -397,6 +399,8 @@ export async function getPnLReport(dateFrom?: string, dateTo?: string) {
 
     return {
         revenue: revenueAmount,
+        grossSalesInclVat,
+        salesVatAmount,
         saleCount: revenue._count,
         cogs: cogsAmount,
         factoryReturnCost: factoryReturnAmount,
@@ -432,6 +436,7 @@ export async function getPnLDetail(dateFrom?: string, dateTo?: string) {
             id: true,
             saleNumber: true,
             totalAmount: true,
+            vatAmount: true,
             discount: true,
             createdAt: true,
             customer: { select: { name: true } },
@@ -467,7 +472,8 @@ export async function getPnLDetail(dateFrom?: string, dateTo?: string) {
             }
         }
 
-        const revenue = Number(sale.totalAmount);
+        const billVat = Math.max(0, Math.round(Number(sale.vatAmount || 0) * 100) / 100);
+        const revenue = Math.max(0, Math.round((Number(sale.totalAmount) - billVat) * 100) / 100);
         let cogs = 0;
         for (const item of sale.items) {
             const returned = retMap.get(item.id) || 0;
@@ -485,6 +491,7 @@ export async function getPnLDetail(dateFrom?: string, dateTo?: string) {
             createdAt: sale.createdAt.toISOString(),
             itemCount: sale.items.length,
             revenue,
+            vatAmount: billVat,
             cogs,
             profit,
             margin: revenue > 0 ? (profit / revenue) * 100 : 0,

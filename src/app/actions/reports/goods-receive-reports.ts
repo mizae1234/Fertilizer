@@ -200,6 +200,8 @@ export async function getGoodsReceiveReport(
             createdAt: true,
             discount: true,
             discountPercent: true,
+            vatRate: true,
+            vatAmount: true,
             totalAmount: true,
             goodsPaid: true,
             shippingPaid: true,
@@ -233,6 +235,8 @@ export async function getGoodsReceiveReport(
     let itemDiscountTotal = 0;
     let billDiscountTotal = 0;
     let discountAmount = 0;
+    let netBeforeVatAmount = 0;
+    let vatTotal = 0;
     let netAmount = 0;
     let paidNetAmount = 0;
     let unpaidNetAmount = 0;
@@ -273,13 +277,16 @@ export async function getGoodsReceiveReport(
 
         vendorIdSet.add(gr.vendor.id);
         const cleanPo = gr.poNumber?.trim() || null;
-        const headerNet = Number(gr.totalAmount);
+        const headerTotal = Number(gr.totalAmount);
+        const headerVatAmount = Math.max(0, roundMoney(Number(gr.vatAmount || 0)));
+        const headerVatRate = Math.max(0, roundMoney(Number(gr.vatRate || 0)));
+        const headerNetBeforeVat = Math.max(0, roundMoney(headerTotal - headerVatAmount));
         const headerDiscount = Number(gr.discount);
         const headerDiscountPercent =
             gr.discountPercent !== null && gr.discountPercent !== undefined && Number(gr.discountPercent) > 0
                 ? roundMoney(Number(gr.discountPercent))
                 : null;
-        const discountRatio = resolveHeaderDiscountRatio(headerNet, headerDiscount);
+        const discountRatio = resolveHeaderDiscountRatio(headerNetBeforeVat, headerDiscount);
         const grShipping = Number(gr.shippingCost);
         const grUnloading = Number(gr.unloadingCost);
         const displayDateIso = (dateField === 'createdAt' ? gr.createdAt : gr.receivedDate).toISOString();
@@ -381,12 +388,18 @@ export async function getGoodsReceiveReport(
         // When no item-level filter is active, use exact header + sum(itemDiscount) totals to avoid 1-satang rounding drift across lines
         const effectiveBillGross = hasItemLevelFilter
             ? roundMoney(billMatchedGross)
-            : roundMoney(headerNet + headerDiscount + billMatchedItemDiscount);
-        const effectiveBillNet = hasItemLevelFilter
+            : roundMoney(headerNetBeforeVat + headerDiscount + billMatchedItemDiscount);
+        const effectiveBillNetBeforeVat = hasItemLevelFilter
             ? roundMoney(billMatchedNet)
-            : roundMoney(headerNet);
+            : roundMoney(headerNetBeforeVat);
+        const effectiveBillVat = hasItemLevelFilter
+            ? headerNetBeforeVat > 0 && headerVatAmount > 0
+                ? roundMoney(headerVatAmount * (billMatchedNet / headerNetBeforeVat))
+                : 0
+            : headerVatAmount;
+        const effectiveBillNet = roundMoney(effectiveBillNetBeforeVat + effectiveBillVat);
         const effectiveBillDiscount = hasItemLevelFilter
-            ? roundMoney(Math.max(0, effectiveBillGross - effectiveBillNet))
+            ? roundMoney(Math.max(0, effectiveBillGross - effectiveBillNetBeforeVat))
             : roundMoney(headerDiscount + billMatchedItemDiscount);
         const effectiveItemDiscountTotal = roundMoney(billMatchedItemDiscount);
         const effectiveHeaderBillDiscount = roundMoney(Math.max(0, effectiveBillDiscount - effectiveItemDiscountTotal));
@@ -396,6 +409,8 @@ export async function getGoodsReceiveReport(
         itemDiscountTotal = roundMoney(itemDiscountTotal + effectiveItemDiscountTotal);
         billDiscountTotal = roundMoney(billDiscountTotal + effectiveHeaderBillDiscount);
         discountAmount = roundMoney(discountAmount + effectiveBillDiscount);
+        netBeforeVatAmount = roundMoney(netBeforeVatAmount + effectiveBillNetBeforeVat);
+        vatTotal = roundMoney(vatTotal + effectiveBillVat);
         netAmount = roundMoney(netAmount + effectiveBillNet);
 
         if (gr.goodsPaid) {
@@ -415,6 +430,8 @@ export async function getGoodsReceiveReport(
                 existingVendor.itemDiscountTotal = roundMoney(existingVendor.itemDiscountTotal + effectiveItemDiscountTotal);
                 existingVendor.billDiscountTotal = roundMoney(existingVendor.billDiscountTotal + effectiveHeaderBillDiscount);
                 existingVendor.discountAmount = roundMoney(existingVendor.discountAmount + effectiveBillDiscount);
+                existingVendor.netBeforeVatAmount = roundMoney(existingVendor.netBeforeVatAmount + effectiveBillNetBeforeVat);
+                existingVendor.vatTotal = roundMoney(existingVendor.vatTotal + effectiveBillVat);
                 existingVendor.netAmount = roundMoney(existingVendor.netAmount + effectiveBillNet);
                 if (gr.goodsPaid) {
                     existingVendor.paidNetAmount = roundMoney(existingVendor.paidNetAmount + effectiveBillNet);
@@ -437,6 +454,8 @@ export async function getGoodsReceiveReport(
                     itemDiscountTotal: effectiveItemDiscountTotal,
                     billDiscountTotal: effectiveHeaderBillDiscount,
                     discountAmount: effectiveBillDiscount,
+                    netBeforeVatAmount: effectiveBillNetBeforeVat,
+                    vatTotal: effectiveBillVat,
                     netAmount: effectiveBillNet,
                     paidNetAmount: gr.goodsPaid ? effectiveBillNet : 0,
                     unpaidNetAmount: gr.goodsPaid ? 0 : effectiveBillNet,
@@ -473,6 +492,9 @@ export async function getGoodsReceiveReport(
                 billDiscount: effectiveHeaderBillDiscount,
                 billDiscountPercent: headerDiscountPercent,
                 discountAmount: effectiveBillDiscount,
+                netBeforeVat: effectiveBillNetBeforeVat,
+                vatRate: headerVatRate,
+                vatAmount: effectiveBillVat,
                 netAmount: effectiveBillNet,
                 shippingCost: roundMoney(grShipping),
                 unloadingCost: roundMoney(grUnloading),
@@ -493,6 +515,8 @@ export async function getGoodsReceiveReport(
         itemDiscountTotal,
         billDiscountTotal,
         discountAmount,
+        netBeforeVatAmount,
+        vatTotal,
         netAmount,
         paidNetAmount,
         unpaidNetAmount,

@@ -83,6 +83,7 @@ interface HeldSale {
     billDiscount: number;
     billDiscountMode?: DiscountMode;
     billDiscountInput?: string;
+    vatRate?: number;
     notes: string;
     heldAt: string;
     label: string;
@@ -1025,11 +1026,15 @@ export default function POSPage() {
         );
     };
 
+    const [vatRate, setVatRate] = useState<number>(0);
+
     const subtotal = cart.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const itemDiscountsTotal = roundMoney(cart.reduce((s, i) => s + resolveCartItemDiscount(i), 0));
     const afterItemSubtotal = Math.max(0, roundMoney(subtotal - itemDiscountsTotal));
     const billDiscount = resolveDiscountInputToFields(billDiscountMode, billDiscountInput, afterItemSubtotal).amount;
-    const total = Math.max(0, roundMoney(afterItemSubtotal - billDiscount));
+    const netBeforeVat = Math.max(0, roundMoney(afterItemSubtotal - billDiscount));
+    const vatAmount = vatRate > 0 ? roundMoney(netBeforeVat * (vatRate / 100)) : 0;
+    const total = roundMoney(netBeforeVat + vatAmount);
     const totalPoints = Math.floor(cart.reduce((s, i) => s + Math.floor(i.points || 0), 0));
     const cartCount = roundQty(cart.reduce((s, i) => s + i.quantity, 0));
 
@@ -1061,6 +1066,7 @@ export default function POSPage() {
             billDiscount,
             billDiscountMode,
             billDiscountInput,
+            vatRate,
             notes: saleNotes,
             heldAt: new Date().toISOString(),
             label: selectedCustomer?.name || 'ลูกค้าทั่วไป',
@@ -1070,6 +1076,7 @@ export default function POSPage() {
         setSelectedCustomer(null);
         setBillDiscountMode('AMOUNT');
         setBillDiscountInput('');
+        setVatRate(0);
         setSaleNotes('');
         setShowNotes(false);
         setShowBillDiscount(false);
@@ -1088,6 +1095,7 @@ export default function POSPage() {
                 billDiscount,
                 billDiscountMode,
                 billDiscountInput,
+                vatRate,
                 notes: saleNotes,
                 heldAt: new Date().toISOString(),
                 label: selectedCustomer?.name || 'ลูกค้าทั่วไป',
@@ -1107,6 +1115,7 @@ export default function POSPage() {
                   ? String(held.billDiscount)
                   : ''
         );
+        setVatRate(Number(held.vatRate) > 0 ? Number(held.vatRate) : 0);
         setSaleNotes(held.notes);
         setShowNotes(!!held.notes);
         setShowHeldSales(false);
@@ -1177,6 +1186,7 @@ export default function POSPage() {
                 payments,
                 notes: saleNotes.trim() || undefined,
                 discount: billDiscount,
+                vatRate,
                 cashReceived: cashReceived && typeof cashReceived === 'number' ? cashReceived : undefined,
                 shiftId: shiftEnabled && currentShift ? currentShift.id : undefined,
             });
@@ -1185,6 +1195,7 @@ export default function POSPage() {
             setSelectedCustomer(null);
             setBillDiscountMode('AMOUNT');
             setBillDiscountInput('');
+            setVatRate(0);
             setShowBillDiscount(false);
             setSaleNotes('');
             setShowNotes(false);
@@ -2075,6 +2086,7 @@ export default function POSPage() {
                                 <span className="text-sm opacity-80">รวมทั้งหมด ({cartCount} ชิ้น)</span>
                                 {totalPoints > 0 && <span className="text-xs opacity-70 ml-2">+{totalPoints} แต้ม</span>}
                                 {(itemDiscountsTotal > 0 || billDiscount > 0) && <span className="text-xs opacity-70 ml-2">ส่วนลด -{formatCurrency(itemDiscountsTotal + billDiscount)}</span>}
+                                {vatAmount > 0 && <span className="text-xs bg-white/20 px-1.5 py-0.5 rounded ml-2 font-semibold">+VAT {vatRate}% ({formatCurrency(vatAmount)})</span>}
                             </div>
                             <p className="text-2xl font-black tracking-tight">{formatCurrency(Math.max(0, total))}</p>
                         </div>
@@ -2094,6 +2106,18 @@ export default function POSPage() {
                             <button type="button" onClick={() => setShowBillDiscount(!showBillDiscount)}
                                 className={`shrink-0 px-3 py-2.5 rounded-lg text-xs transition-colors ${billDiscount > 0 ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-white border border-gray-200 text-gray-500 hover:bg-gray-100'}`}>
                                 🏷️{billDiscount > 0 ? ` -${formatCurrency(billDiscount)}` : ''}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setVatRate(prev => (prev > 0 ? 0 : 7))}
+                                title="คลิกเพื่อสลับภาษีมูลค่าเพิ่ม VAT 0% / 7%"
+                                className={`shrink-0 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                                    vatRate > 0
+                                        ? 'bg-indigo-600 text-white border border-indigo-600 shadow-xs'
+                                        : 'bg-white border border-gray-200 text-gray-500 hover:bg-gray-100'
+                                }`}
+                            >
+                                VAT {vatRate}%
                             </button>
                             <button type="button" onClick={() => setShowNotes(!showNotes)}
                                 className={`shrink-0 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors ${saleNotes ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-white border border-gray-200 text-gray-500 hover:bg-gray-100'}`}>
@@ -2169,7 +2193,10 @@ export default function POSPage() {
                                     const heldBillDisc = held.billDiscountMode && held.billDiscountInput !== undefined
                                         ? resolveDiscountInputToFields(held.billDiscountMode, held.billDiscountInput, heldAfterItem).amount
                                         : (held.billDiscount || 0);
-                                    const heldTotal = Math.max(0, roundMoney(heldAfterItem - heldBillDisc));
+                                    const heldNetBeforeVat = Math.max(0, roundMoney(heldAfterItem - heldBillDisc));
+                                    const heldVatRate = Number(held.vatRate) > 0 ? Number(held.vatRate) : 0;
+                                    const heldVat = heldVatRate > 0 ? roundMoney(heldNetBeforeVat * (heldVatRate / 100)) : 0;
+                                    const heldTotal = roundMoney(heldNetBeforeVat + heldVat);
                                     const timeStr = new Date(held.heldAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
                                     return (
                                         <div key={held.id} className="p-4 hover:bg-gray-50 transition-colors">
