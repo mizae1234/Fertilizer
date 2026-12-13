@@ -29,6 +29,7 @@ export async function GET(
                             code: true,
                             barcode: true,
                             unit: true,
+                            costMethod: true,
                             productStocks: {
                                 select: { warehouseId: true, quantity: true },
                             },

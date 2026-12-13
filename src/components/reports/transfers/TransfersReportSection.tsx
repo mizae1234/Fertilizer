@@ -74,7 +74,14 @@ export default function TransfersReportSection({ dateFrom, dateTo }: TransfersRe
                             'สาขา': doc.branchName,
                             'อ้างอิงใบโอนต้นทาง': doc.sourceTransferNo || '-',
                             'คลังสินค้า': doc.warehouseName,
-                            'สถานะ': doc.status === 'CANCELLED' ? 'ยกเลิกแล้ว' : 'สำเร็จ',
+                            'สถานะ':
+                                doc.status === 'CANCELLED'
+                                    ? 'ยกเลิกแล้ว'
+                                    : doc.status === 'PENDING'
+                                      ? 'รออนุมัติ'
+                                      : doc.status === 'REJECTED'
+                                        ? 'ปฏิเสธ'
+                                        : 'อนุมัติแล้ว',
                             'วันที่': formatDateTime(doc.createdAt),
                             'ผู้ทำรายการ': doc.createdByName,
                             'รหัสสินค้า': item.productCode,
@@ -204,9 +211,9 @@ export default function TransfersReportSection({ dateFrom, dateTo }: TransfersRe
                         className="px-2.5 py-1 rounded-lg border border-gray-200 text-xs bg-white outline-none"
                     >
                         <option value="">ทุกสถานะ</option>
-                        {mode === 'warehouse' && <option value="PENDING">รออนุมัติ</option>}
+                        <option value="PENDING">รออนุมัติ</option>
                         <option value="APPROVED">อนุมัติแล้ว / สำเร็จ</option>
-                        {mode === 'warehouse' && <option value="REJECTED">ปฏิเสธ</option>}
+                        <option value="REJECTED">ปฏิเสธ</option>
                         <option value="CANCELLED">ยกเลิกแล้ว</option>
                     </select>
 

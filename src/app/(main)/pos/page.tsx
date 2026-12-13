@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { createSaleFromPOS } from '@/app/actions/pos';
 import { formatCurrency, formatNumber, roundQty } from '@/lib/utils';
 import { resolveItemUnitPrice } from '@/lib/priceCalculator';
+import { resolveDiscountInputToFields, roundMoney, type DiscountMode } from '@/lib/gr-discount-math';
+import PosDiscountInput from '@/components/pos/PosDiscountInput';
 import AlertModal from '@/components/AlertModal';
 import { useShift } from '@/hooks/useShift';
 import ShiftBadge from '@/components/shifts/ShiftBadge';
@@ -70,6 +72,8 @@ interface CartItem {
     bundleItems?: BundleSubItem[];
     // Discount
     itemDiscount: number;
+    itemDiscountMode?: DiscountMode;
+    itemDiscountInput?: string;
 }
 
 interface HeldSale {
@@ -77,9 +81,20 @@ interface HeldSale {
     cart: CartItem[];
     customer: Customer | null;
     billDiscount: number;
+    billDiscountMode?: DiscountMode;
+    billDiscountInput?: string;
     notes: string;
     heldAt: string;
     label: string;
+}
+
+function resolveCartItemDiscount(c: CartItem): number {
+    if (c.isBundle || c.isFreebie) return 0;
+    const lineGross = Math.max(0, roundMoney(c.quantity * c.unitPrice));
+    if (c.itemDiscountMode && c.itemDiscountInput !== undefined) {
+        return resolveDiscountInputToFields(c.itemDiscountMode, c.itemDiscountInput, lineGross).amount;
+    }
+    return Math.min(lineGross, Math.max(0, roundMoney(c.itemDiscount || 0)));
 }
 
 interface PaymentLine { method: string; amount: number; dueDate: string; bankAccountId?: string; chequeNo?: string }
@@ -469,7 +484,8 @@ export default function POSPage() {
     const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
     // Bill-level discount
-    const [billDiscount, setBillDiscount] = useState(0);
+    const [billDiscountMode, setBillDiscountMode] = useState<DiscountMode>('AMOUNT');
+    const [billDiscountInput, setBillDiscountInput] = useState('');
     const [showBillDiscount, setShowBillDiscount] = useState(false);
 
     // Cart persistence keys
@@ -681,6 +697,8 @@ export default function POSPage() {
                 isTierApplied: priceRes.isTierApplied,
                 appliedTierText: priceRes.appliedTier ? `${priceRes.appliedTier.minQuantity}+ ${unitName}` : undefined,
                 itemDiscount: 0,
+                itemDiscountMode: 'AMOUNT',
+                itemDiscountInput: '',
             }]);
             setLastAddedId(product.id);
             setTimeout(() => setLastAddedId(null), 400);
@@ -880,6 +898,8 @@ export default function POSPage() {
                 ...c,
                 unitPrice: 0,
                 itemDiscount: 0,
+                itemDiscountMode: 'AMOUNT',
+                itemDiscountInput: '',
                 points: 0,
                 isManualPrice: true,
                 isFreebie: true,
@@ -909,6 +929,8 @@ export default function POSPage() {
                 quantity: 1,
                 unitPrice: 0,
                 itemDiscount: 0,
+                itemDiscountMode: 'AMOUNT',
+                itemDiscountInput: '',
                 points: 0,
                 isManualPrice: true,
                 isFreebie: true,
@@ -987,9 +1009,27 @@ export default function POSPage() {
         }));
     };
 
+    const updateCartItemDiscount = (idx: number, nextMode: DiscountMode, nextInput: string) => {
+        setCart(prev =>
+            prev.map((c, ci) => {
+                if (ci !== idx) return c;
+                const lineGross = Math.max(0, roundMoney(c.quantity * c.unitPrice));
+                const { amount } = resolveDiscountInputToFields(nextMode, nextInput, lineGross);
+                return {
+                    ...c,
+                    itemDiscountMode: nextMode,
+                    itemDiscountInput: nextInput,
+                    itemDiscount: amount,
+                };
+            })
+        );
+    };
+
     const subtotal = cart.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-    const itemDiscountsTotal = cart.reduce((s, i) => s + (i.itemDiscount || 0), 0);
-    const total = Math.max(0, Math.round((subtotal - itemDiscountsTotal - billDiscount) * 100) / 100);
+    const itemDiscountsTotal = roundMoney(cart.reduce((s, i) => s + resolveCartItemDiscount(i), 0));
+    const afterItemSubtotal = Math.max(0, roundMoney(subtotal - itemDiscountsTotal));
+    const billDiscount = resolveDiscountInputToFields(billDiscountMode, billDiscountInput, afterItemSubtotal).amount;
+    const total = Math.max(0, roundMoney(afterItemSubtotal - billDiscount));
     const totalPoints = Math.floor(cart.reduce((s, i) => s + Math.floor(i.points || 0), 0));
     const cartCount = roundQty(cart.reduce((s, i) => s + i.quantity, 0));
 
@@ -1019,6 +1059,8 @@ export default function POSPage() {
             cart: [...cart],
             customer: selectedCustomer,
             billDiscount,
+            billDiscountMode,
+            billDiscountInput,
             notes: saleNotes,
             heldAt: new Date().toISOString(),
             label: selectedCustomer?.name || 'ลูกค้าทั่วไป',
@@ -1026,7 +1068,8 @@ export default function POSPage() {
         setHeldSales(prev => [...prev, held]);
         setCart([]);
         setSelectedCustomer(null);
-        setBillDiscount(0);
+        setBillDiscountMode('AMOUNT');
+        setBillDiscountInput('');
         setSaleNotes('');
         setShowNotes(false);
         setShowBillDiscount(false);
@@ -1043,6 +1086,8 @@ export default function POSPage() {
                 cart: [...cart],
                 customer: selectedCustomer,
                 billDiscount,
+                billDiscountMode,
+                billDiscountInput,
                 notes: saleNotes,
                 heldAt: new Date().toISOString(),
                 label: selectedCustomer?.name || 'ลูกค้าทั่วไป',
@@ -1054,7 +1099,14 @@ export default function POSPage() {
         // Restore held sale
         setCart(held.cart);
         setSelectedCustomer(held.customer);
-        setBillDiscount(held.billDiscount);
+        setBillDiscountMode(held.billDiscountMode || 'AMOUNT');
+        setBillDiscountInput(
+            held.billDiscountInput !== undefined
+                ? held.billDiscountInput
+                : held.billDiscount > 0
+                  ? String(held.billDiscount)
+                  : ''
+        );
         setSaleNotes(held.notes);
         setShowNotes(!!held.notes);
         setShowHeldSales(false);
@@ -1114,7 +1166,7 @@ export default function POSPage() {
                         quantity: c.quantity, unitPrice: c.unitPrice, points: c.points,
                         conversionRate: c.conversionRate,
                         unitName: c.selectedUnitName,
-                        itemDiscount: c.itemDiscount || 0,
+                        itemDiscount: resolveCartItemDiscount(c),
                     });
                 }
             }
@@ -1131,7 +1183,8 @@ export default function POSPage() {
             setShowPaymentModal(false);
             setCart([]);
             setSelectedCustomer(null);
-            setBillDiscount(0);
+            setBillDiscountMode('AMOUNT');
+            setBillDiscountInput('');
             setShowBillDiscount(false);
             setSaleNotes('');
             setShowNotes(false);
@@ -1835,7 +1888,23 @@ export default function POSPage() {
                                                             className="font-bold text-xs lg:text-sm text-center w-14 lg:w-16 rounded border border-gray-200 py-0.5 outline-none focus:ring-1 focus:ring-emerald-400"
                                                         />
                                                     </div>
-                                                    <p className="text-xs lg:text-sm font-bold text-emerald-600 shrink-0 min-w-[60px] lg:min-w-[80px] text-right">{formatCurrency(item.quantity * item.unitPrice)}</p>
+                                                    {(() => {
+                                                        const lineGross = roundMoney(item.quantity * item.unitPrice);
+                                                        const lineDisc = resolveCartItemDiscount(item);
+                                                        const lineNet = Math.max(0, roundMoney(lineGross - lineDisc));
+                                                        return (
+                                                            <div className="shrink-0 min-w-[60px] lg:min-w-[85px] text-right">
+                                                                {lineDisc > 0 && (
+                                                                    <p className="text-[10px] text-gray-400 line-through leading-none tabular-nums">
+                                                                        {formatCurrency(lineGross)}
+                                                                    </p>
+                                                                )}
+                                                                <p className="text-xs lg:text-sm font-bold text-emerald-600 tabular-nums">
+                                                                    {formatCurrency(lineNet)}
+                                                                </p>
+                                                            </div>
+                                                        );
+                                                    })()}
                                                     <button onClick={() => removeFromCart(idx)} className="text-red-300 hover:text-red-500 text-xs">✕</button>
                                                 </div>
                                                 {/* Item discount row + freebie actions + stock */}
@@ -1865,11 +1934,36 @@ export default function POSPage() {
                                                         <>
                                                             <span className="text-[10px] text-gray-300">|</span>
                                                             <span className="text-[10px] text-gray-400">ส่วนลด:</span>
-                                                            <input type="number" value={item.itemDiscount || ''}
-                                                                onChange={e => setCart(prev => prev.map((c, ci) => ci === idx ? { ...c, itemDiscount: parseFloat(e.target.value) || 0 } : c))}
-                                                                className="w-20 px-1.5 py-0.5 rounded border border-gray-200 text-xs outline-none text-right"
-                                                                placeholder="0" step="0.01" min={0} />
-                                                            <span className="text-[10px] text-gray-400">บาท</span>
+                                                            <PosDiscountInput
+                                                                size="sm"
+                                                                mode={item.itemDiscountMode || 'AMOUNT'}
+                                                                value={
+                                                                    item.itemDiscountInput !== undefined
+                                                                        ? item.itemDiscountInput
+                                                                        : item.itemDiscount
+                                                                          ? String(item.itemDiscount)
+                                                                          : ''
+                                                                }
+                                                                baseAmount={item.quantity * item.unitPrice}
+                                                                onModeChange={(nextMode) =>
+                                                                    updateCartItemDiscount(
+                                                                        idx,
+                                                                        nextMode,
+                                                                        item.itemDiscountInput !== undefined
+                                                                            ? item.itemDiscountInput
+                                                                            : item.itemDiscount
+                                                                              ? String(item.itemDiscount)
+                                                                              : ''
+                                                                    )
+                                                                }
+                                                                onValueChange={(nextVal) =>
+                                                                    updateCartItemDiscount(
+                                                                        idx,
+                                                                        item.itemDiscountMode || 'AMOUNT',
+                                                                        nextVal
+                                                                    )
+                                                                }
+                                                            />
                                                         </>
                                                     )}
                                                     <span className="text-[10px] text-gray-300 ml-1">|</span>
@@ -1928,12 +2022,38 @@ export default function POSPage() {
                                                     </div>
                                                     {/* Mobile item discount */}
                                                     {!item.isFreebie && (
-                                                        <div className="flex items-center gap-0.5">
+                                                        <div className="flex items-center gap-1">
                                                             <span className="text-gray-400">ลด:</span>
-                                                            <input type="number" value={item.itemDiscount || ''}
-                                                                onChange={e => setCart(prev => prev.map((c, ci) => ci === idx ? { ...c, itemDiscount: parseFloat(e.target.value) || 0 } : c))}
-                                                                className="w-12 px-1 py-0.5 rounded border border-gray-200 text-[10px] outline-none text-right"
-                                                                placeholder="0" step="0.01" min={0} />
+                                                            <PosDiscountInput
+                                                                size="xs"
+                                                                mode={item.itemDiscountMode || 'AMOUNT'}
+                                                                value={
+                                                                    item.itemDiscountInput !== undefined
+                                                                        ? item.itemDiscountInput
+                                                                        : item.itemDiscount
+                                                                          ? String(item.itemDiscount)
+                                                                          : ''
+                                                                }
+                                                                baseAmount={item.quantity * item.unitPrice}
+                                                                onModeChange={(nextMode) =>
+                                                                    updateCartItemDiscount(
+                                                                        idx,
+                                                                        nextMode,
+                                                                        item.itemDiscountInput !== undefined
+                                                                            ? item.itemDiscountInput
+                                                                            : item.itemDiscount
+                                                                              ? String(item.itemDiscount)
+                                                                              : ''
+                                                                    )
+                                                                }
+                                                                onValueChange={(nextVal) =>
+                                                                    updateCartItemDiscount(
+                                                                        idx,
+                                                                        item.itemDiscountMode || 'AMOUNT',
+                                                                        nextVal
+                                                                    )
+                                                                }
+                                                            />
                                                         </div>
                                                     )}
                                                 </div>
@@ -1993,13 +2113,18 @@ export default function POSPage() {
                                 className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:ring-1 focus:ring-emerald-500 resize-none" />
                         )}
                         {showBillDiscount && (
-                            <div className="flex items-center gap-2">
-                                <span className="text-sm text-gray-600">🏷️ ส่วนลดทั้งบิล:</span>
-                                <input type="number" value={billDiscount || ''}
-                                    onChange={e => setBillDiscount(parseFloat(e.target.value) || 0)}
-                                    className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:ring-1 focus:ring-red-400 text-right font-semibold"
-                                    placeholder="0.00" step="0.01" min={0} autoFocus />
-                                <span className="text-sm text-gray-500">บาท</span>
+                            <div className="flex items-center justify-between gap-2 bg-white rounded-lg border border-red-100 px-3 py-2">
+                                <span className="text-sm font-medium text-gray-700 shrink-0">🏷️ ส่วนลดทั้งบิล:</span>
+                                <PosDiscountInput
+                                    size="md"
+                                    autoFocus
+                                    mode={billDiscountMode}
+                                    value={billDiscountInput}
+                                    baseAmount={afterItemSubtotal}
+                                    onModeChange={setBillDiscountMode}
+                                    onValueChange={setBillDiscountInput}
+                                    placeholder={billDiscountMode === 'PERCENT' ? '0%' : '0.00'}
+                                />
                             </div>
                         )}
                     </div>
@@ -2038,7 +2163,13 @@ export default function POSPage() {
                             ) : (
                                 heldSales.map((held, idx) => {
                                     const itemCount = held.cart.reduce((s, c) => s + c.quantity, 0);
-                                    const heldTotal = held.cart.reduce((s, c) => s + c.quantity * c.unitPrice, 0) - (held.billDiscount || 0);
+                                    const heldSub = held.cart.reduce((s, c) => s + c.quantity * c.unitPrice, 0);
+                                    const heldItemDisc = held.cart.reduce((s, c) => s + resolveCartItemDiscount(c), 0);
+                                    const heldAfterItem = Math.max(0, roundMoney(heldSub - heldItemDisc));
+                                    const heldBillDisc = held.billDiscountMode && held.billDiscountInput !== undefined
+                                        ? resolveDiscountInputToFields(held.billDiscountMode, held.billDiscountInput, heldAfterItem).amount
+                                        : (held.billDiscount || 0);
+                                    const heldTotal = Math.max(0, roundMoney(heldAfterItem - heldBillDisc));
                                     const timeStr = new Date(held.heldAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
                                     return (
                                         <div key={held.id} className="p-4 hover:bg-gray-50 transition-colors">

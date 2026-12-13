@@ -193,7 +193,7 @@ export default function NewBranchTransferPage() {
             <div className="mb-6">
                 <h1 className="text-2xl font-bold text-gray-800">🏢 สร้างใบโอนสินค้าไปสาขาอื่น</h1>
                 <p className="text-xs sm:text-sm text-gray-500 mt-1">
-                    ตัดสต็อกและถอดมูลค่าต้นทุนออกจากคลังสาขานี้ทันที (ไม่หักเป็นขาดทุนใน P&amp;L) พร้อมบันทึก Log และ Export ไฟล์ Excel เพื่อนำไป Import เข้าสาขาปลายทาง
+                    ตัดสต็อกและถอดมูลค่าต้นทุนออกจากคลังสาขานี้ทันที (ไม่หักเป็นขาดทุนใน P&amp;L) พร้อมบันทึก Log ต้นทุนและพิมพ์ใบโอนส่งให้สาขาปลายทางคีย์รับเข้า
                 </p>
             </div>
 

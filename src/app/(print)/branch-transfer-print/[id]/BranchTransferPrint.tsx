@@ -396,6 +396,16 @@ export default function BranchTransferPrint({
                                                     {transfer.cancelReason ? ` • เหตุผล: ${transfer.cancelReason}` : ''}
                                                 </div>
                                             )}
+                                            {transfer.status === 'PENDING' && (
+                                                <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '8px 12px', marginBottom: 10, fontSize: 11, color: '#92400e' }}>
+                                                    <strong>⏳ เอกสารรออนุมัติ</strong> • สต็อกยังไม่ได้ถูกเพิ่มเข้าคลังจนกว่าผู้ดูแลระบบจะอนุมัติ
+                                                </div>
+                                            )}
+                                            {transfer.status === 'REJECTED' && (
+                                                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, padding: '8px 12px', marginBottom: 10, fontSize: 11, color: '#991b1b' }}>
+                                                    <strong>เอกสารนี้ถูกปฏิเสธการอนุมัติ</strong>
+                                                </div>
+                                            )}
 
                                             <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 12, border: '1px solid #d1d5db' }}>
                                                 <tbody>

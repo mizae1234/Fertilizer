@@ -232,6 +232,500 @@ export async function createBranchTransfer(data: {
     throw lastError || new Error('ไม่สามารถสร้างเลขที่ใบโอนสาขาได้');
 }
 
+// ============ Incoming Branch Transfer (คีย์รับโอนจากสาขาอื่น รอ ADMIN อนุมัติเหมือน GR) ============
+
+export async function createIncomingBranchTransfer(data: {
+    branchName: string;
+    sourceTransferNo?: string;
+    warehouseId: string;
+    notes?: string;
+    items: {
+        productId: string;
+        warehouseId?: string;
+        quantity: number;
+        unitCost?: number;
+        lotNo?: string;
+        notes?: string;
+    }[];
+}) {
+    const dbUser = await requireAuthenticatedUser();
+    const cleanBranchName = data.branchName?.trim();
+    const cleanSourceNo = data.sourceTransferNo?.trim() || null;
+
+    if (!cleanBranchName) {
+        throw new Error('กรุณาระบุชื่อสาขาต้นทางที่โอนสินค้ามา');
+    }
+    if (!data.warehouseId) {
+        throw new Error('กรุณาเลือกคลังสินค้าหลักที่จะรับเข้า');
+    }
+    if (!data.items || data.items.length === 0) {
+        throw new Error('กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ');
+    }
+    if (data.items.some(i => !i.productId || roundQty(i.quantity) <= 0)) {
+        throw new Error('กรุณาเลือกสินค้าและระบุจำนวนที่มากกว่า 0 ให้ครบทุกรายการ');
+    }
+
+    if (cleanSourceNo) {
+        const duplicate = await prisma.branchTransfer.findFirst({
+            where: {
+                direction: 'IN',
+                sourceTransferNo: cleanSourceNo,
+                status: { in: ['PENDING', 'APPROVED'] },
+                deletedAt: null,
+            },
+            select: { transferNumber: true, status: true },
+        });
+        if (duplicate) {
+            throw new Error(
+                `เลขที่ใบโอนต้นทาง "${cleanSourceNo}" เคยถูกบันทึกในระบบแล้ว (${duplicate.transferNumber}) เพื่อป้องกันการรับสต็อกซ้ำ`
+            );
+        }
+    }
+
+    const uniqueProductIds = Array.from(new Set(data.items.map(i => i.productId)));
+    const uniqueWarehouseIds = Array.from(
+        new Set([data.warehouseId, ...data.items.map(i => i.warehouseId || data.warehouseId)])
+    );
+
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const transferNumber = await generateNumber('BT');
+        try {
+            const created = await prisma.$transaction(async (tx) => {
+                const [warehouses, products, stocks] = await Promise.all([
+                    tx.warehouse.findMany({
+                        where: { id: { in: uniqueWarehouseIds }, deletedAt: null },
+                        select: { id: true },
+                    }),
+                    tx.product.findMany({
+                        where: { id: { in: uniqueProductIds }, deletedAt: null },
+                        select: { id: true, cost: true },
+                    }),
+                    tx.productStock.findMany({
+                        where: {
+                            warehouseId: { in: uniqueWarehouseIds },
+                            productId: { in: uniqueProductIds },
+                        },
+                    }),
+                ]);
+
+                const whSet = new Set(warehouses.map(w => w.id));
+                if (!whSet.has(data.warehouseId)) {
+                    throw new Error('ไม่พบคลังสินค้าที่จะรับเข้า');
+                }
+                const productMap = new Map(products.map(p => [p.id, p]));
+
+                const resolvedItems = data.items.map(item => {
+                    const prod = productMap.get(item.productId);
+                    if (!prod) {
+                        throw new Error('ไม่พบข้อมูลสินค้าบางรายการ กรุณารีเฟรชหน้าจอ');
+                    }
+                    const targetWhId = item.warehouseId && whSet.has(item.warehouseId) ? item.warehouseId : data.warehouseId;
+                    const st = stocks.find(s => s.productId === item.productId && s.warehouseId === targetWhId);
+                    const defaultCost = Number(prod.cost) > 0 ? Number(prod.cost) : Number(st?.avgCost || 0);
+                    const useCustomCost =
+                        dbUser.role === 'ADMIN' &&
+                        typeof item.unitCost === 'number' &&
+                        !isNaN(item.unitCost) &&
+                        item.unitCost >= 0;
+                    const unitCost = Math.round((useCustomCost ? item.unitCost! : defaultCost) * 100) / 100;
+                    const qty = roundQty(item.quantity);
+                    const totalCost = Math.round(qty * unitCost * 100) / 100;
+
+                    return {
+                        productId: item.productId,
+                        warehouseId: targetWhId,
+                        quantity: qty,
+                        unitCost,
+                        totalCost,
+                        lotNo: item.lotNo?.trim() || null,
+                        notes: item.notes?.trim() || null,
+                    };
+                });
+
+                const totalAmount = Math.round(
+                    resolvedItems.reduce((sum, it) => sum + it.totalCost, 0) * 100
+                ) / 100;
+
+                return tx.branchTransfer.create({
+                    data: {
+                        transferNumber,
+                        direction: 'IN',
+                        branchName: cleanBranchName,
+                        sourceTransferNo: cleanSourceNo,
+                        warehouseId: data.warehouseId,
+                        status: 'PENDING',
+                        totalAmount,
+                        notes: data.notes?.trim() || null,
+                        createdById: dbUser.id,
+                        items: {
+                            create: resolvedItems,
+                        },
+                    },
+                });
+            });
+
+            revalidatePath('/transfers');
+            return { id: created.id, transferNumber: created.transferNumber };
+        } catch (err: unknown) {
+            lastError = err as Error;
+            const code = (err as { code?: string })?.code;
+            if (code === 'P2002') {
+                continue;
+            }
+            throw err;
+        }
+    }
+
+    throw lastError || new Error('ไม่สามารถสร้างเลขที่ใบรับโอนสาขาได้');
+}
+
+export async function updateIncomingBranchTransfer(
+    id: string,
+    data: {
+        branchName: string;
+        sourceTransferNo?: string;
+        warehouseId: string;
+        notes?: string;
+        items: {
+            productId: string;
+            warehouseId?: string;
+            quantity: number;
+            unitCost?: number;
+            lotNo?: string;
+            notes?: string;
+        }[];
+    }
+) {
+    const dbUser = await requireAuthenticatedUser();
+    const existing = await prisma.branchTransfer.findFirst({
+        where: { id, deletedAt: null },
+        include: { items: true },
+    });
+    if (!existing || existing.direction !== 'IN' || existing.status !== 'PENDING') {
+        throw new Error('สามารถแก้ไขได้เฉพาะเอกสารรับโอนเข้าที่อยู่ในสถานะรออนุมัติเท่านั้น');
+    }
+
+    const cleanBranchName = data.branchName?.trim();
+    const cleanSourceNo = data.sourceTransferNo?.trim() || null;
+    if (!cleanBranchName) {
+        throw new Error('กรุณาระบุชื่อสาขาต้นทาง');
+    }
+    if (!data.warehouseId) {
+        throw new Error('กรุณาเลือกคลังสินค้าหลัก');
+    }
+    if (!data.items || data.items.length === 0) {
+        throw new Error('กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ');
+    }
+    if (data.items.some(i => !i.productId || roundQty(i.quantity) <= 0)) {
+        throw new Error('กรุณาเลือกสินค้าและระบุจำนวนที่มากกว่า 0 ให้ครบทุกรายการ');
+    }
+
+    if (cleanSourceNo) {
+        const duplicate = await prisma.branchTransfer.findFirst({
+            where: {
+                id: { not: id },
+                direction: 'IN',
+                sourceTransferNo: cleanSourceNo,
+                status: { in: ['PENDING', 'APPROVED'] },
+                deletedAt: null,
+            },
+            select: { transferNumber: true },
+        });
+        if (duplicate) {
+            throw new Error(
+                `เลขที่ใบโอนต้นทาง "${cleanSourceNo}" ซ้ำกับเอกสาร ${duplicate.transferNumber}`
+            );
+        }
+    }
+
+    const uniqueProductIds = Array.from(new Set(data.items.map(i => i.productId)));
+    const [products, prevItems] = await Promise.all([
+        prisma.product.findMany({
+            where: { id: { in: uniqueProductIds }, deletedAt: null },
+            select: { id: true, cost: true },
+        }),
+        Promise.resolve(existing.items),
+    ]);
+    const productMap = new Map(products.map(p => [p.id, p]));
+
+    const resolvedItems = data.items.map(item => {
+        const prod = productMap.get(item.productId);
+        if (!prod) {
+            throw new Error('ไม่พบข้อมูลสินค้าบางรายการ กรุณารีเฟรชหน้าจอ');
+        }
+        const prevLine = prevItems.find(p => p.productId === item.productId);
+        const fallbackCost = prevLine ? Number(prevLine.unitCost) : Number(prod.cost) || 0;
+        const useCustomCost =
+            dbUser.role === 'ADMIN' &&
+            typeof item.unitCost === 'number' &&
+            !isNaN(item.unitCost) &&
+            item.unitCost >= 0;
+        const unitCost = Math.round((useCustomCost ? item.unitCost! : fallbackCost) * 100) / 100;
+        const qty = roundQty(item.quantity);
+        const totalCost = Math.round(qty * unitCost * 100) / 100;
+
+        return {
+            productId: item.productId,
+            warehouseId: item.warehouseId || data.warehouseId,
+            quantity: qty,
+            unitCost,
+            totalCost,
+            lotNo: item.lotNo?.trim() || null,
+            notes: item.notes?.trim() || null,
+        };
+    });
+
+    const totalAmount = Math.round(
+        resolvedItems.reduce((sum, it) => sum + it.totalCost, 0) * 100
+    ) / 100;
+
+    await prisma.$transaction(async (tx) => {
+        await tx.branchTransferItem.deleteMany({ where: { branchTransferId: id } });
+        await tx.branchTransfer.update({
+            where: { id },
+            data: {
+                branchName: cleanBranchName,
+                sourceTransferNo: cleanSourceNo,
+                warehouseId: data.warehouseId,
+                notes: data.notes?.trim() || null,
+                totalAmount,
+                items: {
+                    create: resolvedItems,
+                },
+            },
+        });
+    });
+
+    revalidatePath('/transfers');
+    revalidatePath(`/transfers/branch/${id}`);
+}
+
+export async function approveIncomingBranchTransfer(
+    id: string,
+    costMethodOverrides?: Record<string, string>
+) {
+    const dbAdmin = await requireAdminUser();
+    const bt = await prisma.branchTransfer.findFirst({
+        where: { id, deletedAt: null },
+        include: { items: true },
+    });
+    if (!bt || bt.direction !== 'IN' || bt.status !== 'PENDING') {
+        throw new Error('ไม่สามารถอนุมัติเอกสารนี้ได้ (ต้องเป็นเอกสารรับโอนเข้าสถานะรออนุมัติ)');
+    }
+
+    await prisma.$transaction(
+        async (tx) => {
+            const claimed = await tx.branchTransfer.updateMany({
+                where: { id, direction: 'IN', status: 'PENDING', deletedAt: null },
+                data: { status: 'APPROVED' },
+            });
+            if (claimed.count === 0) {
+                throw new Error('สถานะเอกสารเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ');
+            }
+
+            // Persist costMethod changes on Product (excluding one-time 'KEEP' option)
+            if (costMethodOverrides) {
+                for (const [productId, method] of Object.entries(costMethodOverrides)) {
+                    if (method === 'AVG' || method === 'LAST' || method === 'MANUAL') {
+                        await tx.product.update({
+                            where: { id: productId },
+                            data: { costMethod: method },
+                        });
+                    }
+                }
+            }
+
+            const productIds = Array.from(new Set(bt.items.map(i => i.productId)));
+            const products = await tx.product.findMany({
+                where: { id: { in: productIds } },
+                select: { id: true, name: true, cost: true, costMethod: true },
+            });
+            const productMap = new Map(products.map(p => [p.id, p]));
+
+            // 1) Increment ProductStock sequentially per line and write BRANCH_TRANSFER_IN StockTransaction
+            for (const item of bt.items) {
+                const targetWhId = item.warehouseId || bt.warehouseId;
+                const existingStock = await tx.productStock.findUnique({
+                    where: {
+                        productId_warehouseId: {
+                            productId: item.productId,
+                            warehouseId: targetWhId,
+                        },
+                    },
+                });
+
+                const newQty = roundQty(item.quantity);
+                const lineUnitCost = Math.round(Number(item.unitCost) * 100) / 100;
+
+                if (existingStock) {
+                    const oldQty = existingStock.quantity;
+                    const oldCost = Number(existingStock.avgCost);
+                    const totalQty = roundQty(oldQty + newQty);
+                    const avgCost =
+                        oldQty <= 0
+                            ? lineUnitCost
+                            : totalQty > 0
+                              ? (oldQty * oldCost + newQty * lineUnitCost) / totalQty
+                              : lineUnitCost;
+
+                    await tx.productStock.update({
+                        where: { id: existingStock.id },
+                        data: {
+                            quantity: totalQty,
+                            avgCost: parseFloat(avgCost.toFixed(2)),
+                            lastCost:
+                                lineUnitCost > 0 || Number(existingStock.lastCost) === 0
+                                    ? lineUnitCost
+                                    : existingStock.lastCost,
+                        },
+                    });
+                } else {
+                    await tx.productStock.create({
+                        data: {
+                            productId: item.productId,
+                            warehouseId: targetWhId,
+                            quantity: newQty,
+                            avgCost: lineUnitCost,
+                            lastCost: lineUnitCost,
+                        },
+                    });
+                }
+
+                await tx.stockTransaction.create({
+                    data: {
+                        productId: item.productId,
+                        warehouseId: targetWhId,
+                        type: 'BRANCH_TRANSFER_IN',
+                        quantity: newQty,
+                        unitCost: lineUnitCost,
+                        reference: bt.transferNumber,
+                        lotNo: item.lotNo || null,
+                        userId: dbAdmin.id,
+                        notes: `รับโอนจากสาขา ${bt.branchName}${bt.sourceTransferNo ? ` [อ้างอิง ${bt.sourceTransferNo}]` : ''} (${bt.transferNumber})${item.notes ? ` - ${item.notes}` : ''}`,
+                    },
+                });
+            }
+
+            // 2) Update Product.cost according to costMethod (unless 'KEEP' was selected for this transfer)
+            for (const productId of productIds) {
+                const prod = productMap.get(productId);
+                if (!prod) continue;
+                const override = costMethodOverrides?.[productId];
+                if (override === 'KEEP') continue;
+
+                const itemsForProd = bt.items.filter(i => i.productId === productId);
+                if (itemsForProd.length === 0) continue;
+
+                const method = override || prod.costMethod || 'MANUAL';
+                const oldCost = Number(prod.cost);
+                const totalNewQty = roundQty(itemsForProd.reduce((s, i) => s + roundQty(i.quantity), 0));
+                const totalNewValue = itemsForProd.reduce(
+                    (s, i) => s + roundQty(i.quantity) * Number(i.unitCost),
+                    0
+                );
+                const blendedNewCost = totalNewQty > 0 ? totalNewValue / totalNewQty : 0;
+
+                const nonZeroItems = itemsForProd.filter(i => Number(i.unitCost) > 0);
+                const repItem =
+                    nonZeroItems.length > 0
+                        ? nonZeroItems[nonZeroItems.length - 1]
+                        : itemsForProd[itemsForProd.length - 1];
+                const repCost = Math.round(Number(repItem.unitCost) * 100) / 100;
+
+                if (method === 'AVG') {
+                    const stockAgg = await tx.productStock.aggregate({
+                        where: { productId },
+                        _sum: { quantity: true },
+                    });
+                    const stockBefore = roundQty((stockAgg._sum.quantity ?? 0) - totalNewQty);
+                    let newAvg =
+                        stockBefore <= 0
+                            ? blendedNewCost
+                            : (stockBefore * oldCost + totalNewValue) / (stockBefore + totalNewQty);
+                    newAvg = Math.round(newAvg * 100) / 100;
+
+                    if (newAvg !== oldCost) {
+                        await tx.product.update({
+                            where: { id: productId },
+                            data: { cost: newAvg },
+                        });
+                        await tx.productLog.create({
+                            data: {
+                                productId,
+                                userId: dbAdmin.id,
+                                action: 'COST_UPDATE',
+                                field: 'cost',
+                                oldValue: String(oldCost),
+                                newValue: String(newAvg),
+                                details: `อัปเดตต้นทุนเฉลี่ยจากรับโอนสาขา ${bt.branchName} จาก ฿${oldCost} → ฿${newAvg} (${bt.transferNumber})`,
+                            },
+                        });
+                    }
+                } else if (method === 'LAST' || method === 'MANUAL') {
+                    if (repCost !== oldCost) {
+                        await tx.product.update({
+                            where: { id: productId },
+                            data: { cost: repCost },
+                        });
+                        await tx.productLog.create({
+                            data: {
+                                productId,
+                                userId: dbAdmin.id,
+                                action: 'COST_UPDATE',
+                                field: 'cost',
+                                oldValue: String(oldCost),
+                                newValue: String(repCost),
+                                details: `อัปเดตต้นทุนจากรับโอนสาขา ${bt.branchName} จาก ฿${oldCost} → ฿${repCost} (${bt.transferNumber})`,
+                            },
+                        });
+                    }
+                }
+            }
+        },
+        { timeout: 30000 }
+    );
+
+    revalidatePath('/transfers');
+    revalidatePath(`/transfers/branch/${id}`);
+    revalidatePath('/products');
+    revalidatePath('/reports');
+}
+
+export async function rejectIncomingBranchTransfer(id: string) {
+    await requireAdminUser();
+    const bt = await prisma.branchTransfer.findFirst({
+        where: { id, deletedAt: null },
+        select: { direction: true, status: true },
+    });
+    if (!bt || bt.direction !== 'IN' || bt.status !== 'PENDING') {
+        throw new Error('สามารถปฏิเสธได้เฉพาะเอกสารรับโอนเข้าที่รออนุมัติเท่านั้น');
+    }
+    await prisma.branchTransfer.update({
+        where: { id },
+        data: { status: 'REJECTED' },
+    });
+    revalidatePath('/transfers');
+    revalidatePath(`/transfers/branch/${id}`);
+}
+
+export async function deletePendingBranchTransfer(id: string) {
+    await requireAuthenticatedUser();
+    const bt = await prisma.branchTransfer.findFirst({
+        where: { id, deletedAt: null },
+        select: { status: true },
+    });
+    if (!bt) throw new Error('ไม่พบเอกสาร');
+    if (bt.status === 'APPROVED' || bt.status === 'CANCELLED') {
+        throw new Error('ไม่สามารถลบเอกสารที่อนุมัติหรือยกเลิกแล้วได้');
+    }
+    await prisma.branchTransfer.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+    });
+    revalidatePath('/transfers');
+}
+
 export async function cancelBranchTransfer(id: string, reason: string) {
     const dbAdmin = await requireAdminUser();
     const cleanReason = reason?.trim();

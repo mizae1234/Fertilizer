@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import CustomerFilter from './CustomerFilter';
+import ExportCustomersButton from './ExportCustomersButton';
 import PageHeader from '@/components/PageHeader';
 import Pagination from '@/components/Pagination';
 import DeleteButton from '@/components/DeleteButton';
@@ -62,9 +63,14 @@ export default async function CustomersPage({ searchParams }: Props) {
                 title="ลูกค้า"
                 subtitle={`จัดการข้อมูลลูกค้า (${total} ราย)`}
                 actions={
-                    <Link href="/customers/new" className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-medium text-sm hover:from-emerald-600 hover:to-teal-600 shadow-md shadow-emerald-200">
-                        + ลงทะเบียนลูกค้า
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Suspense fallback={null}>
+                            <ExportCustomersButton />
+                        </Suspense>
+                        <Link href="/customers/new" className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-medium text-sm hover:from-emerald-600 hover:to-teal-600 shadow-md shadow-emerald-200">
+                            + ลงทะเบียนลูกค้า
+                        </Link>
+                    </div>
                 }
             />
 

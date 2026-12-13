@@ -83,7 +83,7 @@ export default function BranchTransfersSection({
                                 📥 มูลค่าต้นทุนรับโอนเข้าจากสาขาอื่น (ตามช่วงที่เลือก)
                             </p>
                             <p className="text-[11px] text-gray-400 mt-0.5">
-                                บวกเข้ามูลค่าสต็อกคลังจากการ Import ไฟล์โอนสาขา
+                                บวกเข้ามูลค่าสต็อกคลังเมื่ออนุมัติรับโอนเข้าแล้ว
                             </p>
                         </div>
                         <p className="text-lg font-bold text-teal-700">{formatCurrency(totalInCost)}</p>
@@ -113,7 +113,9 @@ export default function BranchTransfersSection({
                     <span className="text-gray-300 mx-1">|</span>
                     {[
                         { v: '', l: 'ทุกสถานะ' },
-                        { v: 'APPROVED', l: 'สำเร็จ' },
+                        { v: 'PENDING', l: 'รออนุมัติ' },
+                        { v: 'APPROVED', l: 'อนุมัติแล้ว' },
+                        { v: 'REJECTED', l: 'ปฏิเสธ' },
                         { v: 'CANCELLED', l: 'ยกเลิกแล้ว' },
                     ].map(f => (
                         <Link
@@ -247,12 +249,22 @@ export default function BranchTransfersSection({
                                             </td>
                                             <td className="px-4 py-3 text-right whitespace-nowrap">
                                                 <div className="inline-flex items-center gap-1.5">
-                                                    <a
-                                                        href={`/api/branch-transfers/${bt.id}/export`}
-                                                        className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-medium transition-colors"
-                                                    >
-                                                        📥 Excel
-                                                    </a>
+                                                    {bt.status === 'PENDING' && bt.direction === 'IN' && adminUser && (
+                                                        <Link
+                                                            href={`/transfers/branch/${bt.id}`}
+                                                            className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 text-xs font-semibold transition-colors"
+                                                        >
+                                                            ✅ ตรวจ/อนุมัติ
+                                                        </Link>
+                                                    )}
+                                                    {isOut && (
+                                                        <a
+                                                            href={`/api/branch-transfers/${bt.id}/export`}
+                                                            className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-medium transition-colors"
+                                                        >
+                                                            📥 Excel
+                                                        </a>
+                                                    )}
                                                     <Link
                                                         href={`/branch-transfer-print/${bt.id}`}
                                                         target="_blank"

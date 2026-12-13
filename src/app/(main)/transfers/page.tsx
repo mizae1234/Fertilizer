@@ -2,7 +2,6 @@ import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import PageHeader from '@/components/PageHeader';
 import { isServerAdmin } from '@/lib/server-auth';
-import ImportBranchTransferButton from './ImportBranchTransferButton';
 import WarehouseTransfersSection from '@/components/transfers/WarehouseTransfersSection';
 import BranchTransfersSection from '@/components/transfers/BranchTransfersSection';
 
@@ -68,7 +67,7 @@ export default async function TransfersPage({ searchParams }: Props) {
             }));
         }
 
-        const [branchTransfers, total, warehouses, outCostAgg, inCostAgg] = await Promise.all([
+        const [branchTransfers, total, outCostAgg, inCostAgg] = await Promise.all([
             prisma.branchTransfer.findMany({
                 where: btWhere,
                 include: {
@@ -81,11 +80,6 @@ export default async function TransfersPage({ searchParams }: Props) {
                 orderBy: { createdAt: 'desc' },
             }),
             prisma.branchTransfer.count({ where: btWhere }),
-            prisma.warehouse.findMany({
-                where: { deletedAt: null, isActive: true },
-                select: { id: true, name: true },
-                orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
-            }),
             prisma.branchTransfer.aggregate({
                 where: { ...btWhere, direction: 'OUT', status: 'APPROVED' },
                 _sum: { totalAmount: true },
@@ -103,12 +97,17 @@ export default async function TransfersPage({ searchParams }: Props) {
                     subtitle="จัดการเอกสารโอนสินค้าระหว่างคลัง และโอนย้ายระหว่างสาขา"
                     actions={
                         <div className="flex flex-wrap items-center gap-2">
-                            <ImportBranchTransferButton warehouses={warehouses} isAdmin={adminUser} />
+                            <Link
+                                href="/transfers/branch/receive"
+                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 text-white font-medium text-sm hover:from-teal-600 hover:to-emerald-700 shadow-md shadow-teal-200 inline-flex items-center gap-1.5"
+                            >
+                                📥 + รับโอนจากสาขาอื่น
+                            </Link>
                             <Link
                                 href="/transfers/branch/new"
-                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-medium text-sm hover:from-indigo-600 hover:to-violet-700 shadow-md shadow-indigo-200"
+                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-medium text-sm hover:from-indigo-600 hover:to-violet-700 shadow-md shadow-indigo-200 inline-flex items-center gap-1.5"
                             >
-                                + โอนไปสาขาอื่น
+                                📤 + โอนไปสาขาอื่น
                             </Link>
                         </div>
                     }
@@ -125,7 +124,7 @@ export default async function TransfersPage({ searchParams }: Props) {
                         href="/transfers?tab=branch"
                         className="px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 text-white shadow-sm"
                     >
-                        🏢 โอนย้ายต่างสาขา (โอนออก / Import รับเข้า)
+                        🏢 โอนย้ายต่างสาขา (โอนออก / รับโอนเข้า)
                     </Link>
                 </div>
 
@@ -205,7 +204,7 @@ export default async function TransfersPage({ searchParams }: Props) {
                     href="/transfers?tab=branch"
                     className="px-4 py-2.5 rounded-xl text-sm font-semibold border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 transition-colors"
                 >
-                    🏢 โอนย้ายต่างสาขา (โอนออก / Import รับเข้า)
+                    🏢 โอนย้ายต่างสาขา (โอนออก / รับโอนเข้า)
                 </Link>
             </div>
 

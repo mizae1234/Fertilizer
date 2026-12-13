@@ -7,6 +7,8 @@ import { createSaleReturn } from '@/app/actions/sale-returns';
 import StatusBadge from '@/components/StatusBadge';
 import ConfirmModal from '@/components/ConfirmModal';
 import AlertModal from '@/components/AlertModal';
+import PosDiscountInput from '@/components/pos/PosDiscountInput';
+import { resolveDiscountInputToFields, roundMoney, type DiscountMode } from '@/lib/gr-discount-math';
 import { formatCurrency, formatDateTime, formatNumber, roundQty, cleanSearchText } from '@/lib/utils';
 import { useUser } from '@/hooks/useUser';
 
@@ -67,6 +69,8 @@ interface EditItem {
     unitPrice: number;
     points: number;
     itemDiscount: number;
+    itemDiscountMode: DiscountMode;
+    itemDiscountInput: string;
     // Unit fields
     selectedUnitId: string;
     selectedUnitName: string;
@@ -190,7 +194,8 @@ export default function SaleDetailPage() {
     const [customerSearchText, setCustomerSearchText] = useState<string>('');
     const [showCustomerDropdown, setShowCustomerDropdown] = useState<boolean>(false);
     const [editNotes, setEditNotes] = useState<string>('');
-    const [editBillDiscount, setEditBillDiscount] = useState(0);
+    const [editBillDiscountMode, setEditBillDiscountMode] = useState<DiscountMode>('AMOUNT');
+    const [editBillDiscountInput, setEditBillDiscountInput] = useState<string>('');
     const [editCreditDueDate, setEditCreditDueDate] = useState<string>('');
     const [saving, setSaving] = useState(false);
 
@@ -286,7 +291,9 @@ export default function SaleDetailPage() {
         // Calculate bill-level discount = total discount - sum of item discounts
         const totalDiscount = Number(sale.discount || 0);
         const itemDiscountsSum = sale.items.reduce((s, i) => s + Number(i.discount || 0), 0);
-        setEditBillDiscount(Math.max(0, totalDiscount - itemDiscountsSum));
+        const initialBillDisc = Math.max(0, roundMoney(totalDiscount - itemDiscountsSum));
+        setEditBillDiscountMode('AMOUNT');
+        setEditBillDiscountInput(initialBillDisc > 0 ? String(initialBillDisc) : '');
 
         // Build already-returned quantities per saleItemId so editing uses net remaining quantities!
         const returnedMap = new Map<string, number>();
@@ -323,6 +330,8 @@ export default function SaleDetailPage() {
                         unitPrice: Number(i.unitPrice),
                         points: netPoints,
                         itemDiscount: Number(i.discount || 0),
+                        itemDiscountMode: 'AMOUNT' as DiscountMode,
+                        itemDiscountInput: Number(i.discount || 0) > 0 ? String(Number(i.discount)) : '',
                         selectedUnitId,
                         selectedUnitName: i.unitName || prod?.unit || i.product?.unit || '',
                         conversionRate: convRate,
@@ -395,10 +404,33 @@ export default function SaleDetailPage() {
         });
     };
 
+    const resolveEditLineDiscount = (it: EditItem): number => {
+        const lineGross = Math.max(0, roundMoney(it.quantity * it.unitPrice));
+        return resolveDiscountInputToFields(it.itemDiscountMode, it.itemDiscountInput, lineGross).amount;
+    };
+
+    const updateEditItemDiscount = (index: number, nextMode: DiscountMode, nextInput: string) => {
+        setItems(prev => {
+            const copy = [...prev];
+            const cur = copy[index];
+            if (!cur) return prev;
+            const lineGross = Math.max(0, roundMoney(cur.quantity * cur.unitPrice));
+            const { amount } = resolveDiscountInputToFields(nextMode, nextInput, lineGross);
+            copy[index] = {
+                ...cur,
+                itemDiscountMode: nextMode,
+                itemDiscountInput: nextInput,
+                itemDiscount: amount,
+            };
+            return copy;
+        });
+    };
+
     const addItem = () => {
         if (warehouses.length === 0) return;
         setItems(prev => [...prev, {
-            productId: '', warehouseId: warehouses[0].id, quantity: 1, unitPrice: 0, points: 0, itemDiscount: 0,
+            productId: '', warehouseId: warehouses[0].id, quantity: 1, unitPrice: 0, points: 0,
+            itemDiscount: 0, itemDiscountMode: 'AMOUNT', itemDiscountInput: '',
             selectedUnitId: '', selectedUnitName: '', conversionRate: 1, productUnits: [],
         }]);
     };
@@ -411,8 +443,15 @@ export default function SaleDetailPage() {
         if (items.length === 0) { showAlert('กรุณาเพิ่มรายการสินค้า', 'error'); return; }
         if (items.some(i => !i.productId)) { showAlert('กรุณาเลือกสินค้าทุกรายการ', 'error'); return; }
         if (!user?.userId) { showAlert('ไม่พบผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่', 'error'); return; }
-        const sub = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-        const totalDisc = items.reduce((s, i) => s + (i.itemDiscount || 0), 0) + editBillDiscount;
+        const sub = roundMoney(items.reduce((s, i) => s + i.quantity * i.unitPrice, 0));
+        const itemDiscSum = roundMoney(items.reduce((s, i) => s + resolveEditLineDiscount(i), 0));
+        const afterItemSub = Math.max(0, roundMoney(sub - itemDiscSum));
+        const resolvedBillDisc = resolveDiscountInputToFields(
+            editBillDiscountMode,
+            editBillDiscountInput,
+            afterItemSub
+        ).amount;
+        const totalDisc = roundMoney(itemDiscSum + resolvedBillDisc);
         if (totalDisc > sub) { showAlert(`ส่วนลดรวม (${totalDisc.toLocaleString()}) เกินยอดสินค้า (${sub.toLocaleString()})`, 'error'); return; }
         setSaving(true);
         try {
@@ -428,11 +467,11 @@ export default function SaleDetailPage() {
                     quantity: i.quantity,
                     unitPrice: i.unitPrice,
                     points: i.points,
-                    itemDiscount: i.itemDiscount,
+                    itemDiscount: resolveEditLineDiscount(i),
                     unitName: i.selectedUnitName || undefined,
                     conversionRate: i.conversionRate || 1,
                 })),
-                billDiscount: editBillDiscount,
+                billDiscount: resolvedBillDisc,
                 userId: user.userId,
             });
             if (updated) {
@@ -529,9 +568,15 @@ export default function SaleDetailPage() {
     if (loading) return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" /></div>;
     if (!sale) return <div className="text-center py-12 text-gray-400">ไม่พบข้อมูล</div>;
 
-    const editSubtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-    const editItemDiscountsTotal = items.reduce((s, i) => s + (i.itemDiscount || 0), 0);
-    const editTotalDiscount = editItemDiscountsTotal + editBillDiscount;
+    const editSubtotal = roundMoney(items.reduce((s, i) => s + i.quantity * i.unitPrice, 0));
+    const editItemDiscountsTotal = roundMoney(items.reduce((s, i) => s + resolveEditLineDiscount(i), 0));
+    const editAfterItemSubtotal = Math.max(0, roundMoney(editSubtotal - editItemDiscountsTotal));
+    const editBillDiscount = resolveDiscountInputToFields(
+        editBillDiscountMode,
+        editBillDiscountInput,
+        editAfterItemSubtotal
+    ).amount;
+    const editTotalDiscount = roundMoney(editItemDiscountsTotal + editBillDiscount);
     const totalAmount = isEditing
         ? editSubtotal - editTotalDiscount
         : Number(sale.totalAmount);
@@ -821,17 +866,21 @@ export default function SaleDetailPage() {
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-2 mt-1">
-                                    <label className="text-xs text-gray-500 shrink-0">ส่วนลด (฿)</label>
-                                    <input type="number" min={0} step="0.01" value={item.itemDiscount || ''}
-                                        onChange={e => updateItem(idx, 'itemDiscount', e.target.value)}
-                                        placeholder="0"
-                                        className="w-24 px-2 py-1 rounded-lg border border-gray-200 text-sm text-red-500 focus:ring-2 focus:ring-red-300 outline-none" />
+                                    <label className="text-xs text-gray-500 shrink-0">ส่วนลด:</label>
+                                    <PosDiscountInput
+                                        size="sm"
+                                        mode={item.itemDiscountMode}
+                                        value={item.itemDiscountInput}
+                                        baseAmount={item.quantity * item.unitPrice}
+                                        onModeChange={m => updateEditItemDiscount(idx, m, item.itemDiscountInput)}
+                                        onValueChange={v => updateEditItemDiscount(idx, item.itemDiscountMode, v)}
+                                    />
                                 </div>
                                 <div className="flex justify-between text-xs text-gray-500">
                                     <span>
-                                        รวม: {formatCurrency(item.quantity * item.unitPrice)}
-                                        {(item.itemDiscount || 0) > 0 && (
-                                            <span className="text-red-500 ml-1">(-{formatCurrency(item.itemDiscount)})</span>
+                                        รวม: {formatCurrency(Math.max(0, roundMoney(item.quantity * item.unitPrice - resolveEditLineDiscount(item))))}
+                                        {resolveEditLineDiscount(item) > 0 && (
+                                            <span className="text-red-500 ml-1">(-{formatCurrency(resolveEditLineDiscount(item))})</span>
                                         )}
                                     </span>
                                     <span>แต้ม: +{item.points}</span>
@@ -1099,15 +1148,17 @@ export default function SaleDetailPage() {
             {isEditing && (
                 <div className="bg-white rounded-xl shadow-md border border-gray-100 p-4 mb-6">
                     {/* Bill-level discount */}
-                    <div className="flex items-center gap-3 mb-3 pb-3 border-b border-gray-100">
+                    <div className="flex items-center justify-between gap-3 mb-3 pb-3 border-b border-gray-100">
                         <label className="text-sm text-gray-600 shrink-0">🏷️ ส่วนลดทั้งบิล</label>
-                        <div className="flex items-center gap-1">
-                            <span className="text-xs text-gray-400">฿</span>
-                            <input type="number" min={0} step="0.01" value={editBillDiscount || ''}
-                                onChange={e => setEditBillDiscount(parseFloat(e.target.value) || 0)}
-                                placeholder="0"
-                                className="w-28 px-2 py-1.5 rounded-lg border border-gray-200 text-sm text-red-500 font-medium focus:ring-2 focus:ring-red-300 outline-none text-right" />
-                        </div>
+                        <PosDiscountInput
+                            size="md"
+                            mode={editBillDiscountMode}
+                            value={editBillDiscountInput}
+                            baseAmount={editAfterItemSubtotal}
+                            onModeChange={setEditBillDiscountMode}
+                            onValueChange={setEditBillDiscountInput}
+                            placeholder={editBillDiscountMode === 'PERCENT' ? '0%' : '0.00'}
+                        />
                     </div>
 
                     {/* Totals breakdown */}

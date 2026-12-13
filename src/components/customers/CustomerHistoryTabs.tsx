@@ -25,7 +25,7 @@ export interface CustomerSaleRecord {
         quantity: number;
         unitPrice: string;
         points: number;
-        product: { name: string; code: string };
+        product: { name: string; code: string; unit?: string };
         warehouse: { name: string };
     }[];
 }

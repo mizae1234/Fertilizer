@@ -8,6 +8,7 @@ import { updateCustomer } from '@/app/actions/customers';
 import AlertModal from '@/components/AlertModal';
 import CustomerRedeemModal, { type PointRewardOption } from '@/components/customers/CustomerRedeemModal';
 import CustomerAdjustPointsModal from '@/components/customers/CustomerAdjustPointsModal';
+import ExportSingleCustomerButton from '@/components/customers/ExportSingleCustomerButton';
 import CustomerHistoryTabs, {
     type CustomerPointTx,
     type CustomerSaleRecord,
@@ -163,12 +164,19 @@ export default function CustomerDetailPage() {
                     </div>
                 </div>
                 {!editing && (
-                    <button
-                        onClick={startEditing}
-                        className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-sm text-gray-600 hover:bg-gray-50"
-                    >
-                        ✏️ แก้ไขข้อมูล
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <ExportSingleCustomerButton
+                            customer={customer}
+                            dateFrom={from || undefined}
+                            dateTo={to || undefined}
+                        />
+                        <button
+                            onClick={startEditing}
+                            className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-sm text-gray-600 hover:bg-gray-50"
+                        >
+                            ✏️ แก้ไขข้อมูล
+                        </button>
+                    </div>
                 )}
             </div>
 
