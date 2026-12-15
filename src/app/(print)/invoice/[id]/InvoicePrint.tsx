@@ -277,34 +277,6 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
                 </div>
             )}
 
-            {/* Customer Points Summary (A4) */}
-            {(template?.showCustomer !== false) && sale.customer && typeof sale.customer.totalPoints === 'number' && (
-                <div style={{
-                    marginBottom: 5,
-                    padding: '4px 10px',
-                    background: '#f0fdf4',
-                    borderRadius: 6,
-                    border: '1px solid #86efac',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 11,
-                    color: '#166534',
-                }}>
-                    <span>
-                        ⭐ แต้มสะสมคุณ <strong>{sale.customer.name}</strong>
-                        {sale.status !== 'CANCELLED' && typeof sale.totalPoints === 'number' && sale.totalPoints > 0 && (
-                            <span style={{ marginLeft: 8, color: '#15803d' }}>
-                                (ได้รับจากบิลนี้ <strong>+{sale.totalPoints.toLocaleString('th-TH')}</strong> แต้ม)
-                            </span>
-                        )}
-                    </span>
-                    <span>
-                        แต้มสะสมคงเหลือทั้งหมด: <strong style={{ fontSize: 12, color: '#14532d' }}>{sale.customer.totalPoints.toLocaleString('th-TH')} แต้ม</strong>
-                    </span>
-                </div>
-            )}
-
             {/* QR Code */}
             {template?.showQr && template?.qrCodeUrl && (
                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 5 }}>

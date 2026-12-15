@@ -1,13 +1,12 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+
 interface CreditDueDateFieldProps {
     value: string;
     onChange: (nextDate: string) => void;
     label?: string;
-    presets?: number[];
 }
-
-const DEFAULT_PRESETS = [7, 15, 30, 60, 90, 120];
 
 export function addDaysFromTodayLocal(days: number): string {
     const d = new Date();
@@ -34,46 +33,74 @@ export default function CreditDueDateField({
     value,
     onChange,
     label = '📅 ครบกำหนด:',
-    presets = DEFAULT_PRESETS,
 }: CreditDueDateFieldProps) {
-    const diffDays = getDaysFromToday(value);
+    const [daysInput, setDaysInput] = useState<string>(() => {
+        const diff = getDaysFromToday(value);
+        return diff !== null && diff >= 0 ? String(diff) : '';
+    });
+
+    // Keep numeric days box synced whenever `value` changes externally (e.g. user picks from calendar)
+    useEffect(() => {
+        if (!value) {
+            setDaysInput('');
+            return;
+        }
+        const diff = getDaysFromToday(value);
+        if (diff === null || diff < 0) {
+            setDaysInput('');
+            return;
+        }
+        setDaysInput((prev) => {
+            const parsedPrev = prev !== '' ? parseInt(prev, 10) : NaN;
+            if (!isNaN(parsedPrev) && parsedPrev === diff) return prev;
+            return String(diff);
+        });
+    }, [value]);
+
+    const handleDaysChange = (raw: string) => {
+        const cleaned = raw.replace(/[^\d]/g, '');
+        if (!cleaned) {
+            setDaysInput('');
+            onChange('');
+            return;
+        }
+        const clamped = Math.min(3650, parseInt(cleaned, 10));
+        setDaysInput(String(clamped));
+        onChange(addDaysFromTodayLocal(clamped));
+    };
+
+    const handleDatePickerChange = (nextDate: string) => {
+        onChange(nextDate);
+        const diff = getDaysFromToday(nextDate);
+        setDaysInput(diff !== null && diff >= 0 ? String(diff) : '');
+    };
 
     return (
-        <div className="space-y-1.5 rounded-lg bg-amber-50/50 border border-amber-100 p-2">
-            <div className="flex items-center gap-2">
-                <label className="text-xs font-medium text-gray-600 shrink-0">{label}</label>
-                <input
-                    type="date"
-                    value={value}
-                    onChange={e => onChange(e.target.value)}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-800 outline-none focus:ring-2 focus:ring-amber-400"
-                />
-                {diffDays !== null && (
-                    <span className="text-[11px] font-medium text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-md shrink-0">
-                        {diffDays === 0 ? 'วันนี้' : diffDays > 0 ? `อีก ${diffDays} วัน` : `ย้อนหลัง ${Math.abs(diffDays)} วัน`}
-                    </span>
-                )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[11px] text-gray-400 mr-0.5">ทางลัด:</span>
-                {presets.map(days => {
-                    const targetDate = addDaysFromTodayLocal(days);
-                    const isActive = value === targetDate;
-                    return (
-                        <button
-                            key={days}
-                            type="button"
-                            onClick={() => onChange(targetDate)}
-                            className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-all cursor-pointer ${
-                                isActive
-                                    ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
-                                    : 'bg-white text-amber-700 border-amber-200 hover:bg-amber-100/70'
-                            }`}
-                        >
-                            +{days} วัน
-                        </button>
-                    );
-                })}
+        <div className="rounded-lg bg-amber-50/50 border border-amber-100 p-2">
+            <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
+                    <label className="text-xs font-medium text-amber-800">⏱️ เครดิต:</label>
+                    <input
+                        type="text"
+                        inputMode="numeric"
+                        value={daysInput}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => handleDaysChange(e.target.value)}
+                        placeholder="จำนวน"
+                        className="w-16 px-2 py-1.5 rounded-lg border border-amber-200 bg-white text-xs font-semibold text-center text-gray-800 outline-none focus:ring-2 focus:ring-amber-400 tabular-nums"
+                    />
+                    <span className="text-xs text-gray-600">วัน</span>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-1 min-w-[170px]">
+                    <label className="text-xs font-medium text-gray-600 shrink-0">{label}</label>
+                    <input
+                        type="date"
+                        value={value}
+                        onChange={(e) => handleDatePickerChange(e.target.value)}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-800 outline-none focus:ring-2 focus:ring-amber-400"
+                    />
+                </div>
             </div>
         </div>
     );
