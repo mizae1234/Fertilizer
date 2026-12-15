@@ -26,6 +26,7 @@ export default function WarehouseTransfersSection({
     status,
     from,
     to,
+    isAll = false,
 }: {
     transfers: WarehouseTransferRow[];
     page: number;
@@ -33,10 +34,11 @@ export default function WarehouseTransfersSection({
     status: string;
     from: string;
     to: string;
+    isAll?: boolean;
 }) {
     const buildUrl = (overrides: Record<string, string>) => {
         const p = new URLSearchParams();
-        const vals = { page: String(page), status, from, to, ...overrides };
+        const vals: Record<string, string> = { page: String(page), status, from, to, ...(isAll ? { all: '1' } : {}), ...overrides };
         Object.entries(vals).forEach(([k, v]) => {
             if (v) p.set(k, v);
         });
@@ -69,7 +71,7 @@ export default function WarehouseTransfersSection({
                         ))}
                     </div>
                     <Suspense fallback={<div className="ml-auto h-9 w-64 bg-gray-100 rounded-lg animate-pulse" />}>
-                        <DateRangeFilter />
+                        <DateRangeFilter defaultFrom={from} defaultTo={to} />
                     </Suspense>
                 </div>
             </div>
@@ -164,6 +166,7 @@ export default function WarehouseTransfersSection({
                             ...(status ? { status } : {}),
                             ...(from ? { from } : {}),
                             ...(to ? { to } : {}),
+                            ...(isAll ? { all: '1' } : {}),
                         }}
                     />
                 )}

@@ -7,7 +7,7 @@ import AlertModal from '@/components/AlertModal';
 
 interface Vendor { id: string; name: string }
 interface Product { id: string; name: string; code: string; unit: string; cost: string; productStocks: { warehouseId: string; quantity: number }[] }
-interface Warehouse { id: string; name: string }
+interface Warehouse { id: string; name: string; isMain?: boolean }
 
 interface ReturnItem {
     productId: string; productName: string; productCode: string; unit: string;
@@ -71,7 +71,7 @@ export default function NewFactoryReturnPage() {
     };
 
     const addProduct = (product: Product) => {
-        const defaultWhId = warehouses[0]?.id || '';
+        const defaultWhId = (warehouses.find(w => w.isMain) || warehouses[0])?.id || '';
         const stock = product.productStocks?.find(ps => ps.warehouseId === defaultWhId);
         setItems([...items, {
             productId: product.id, productName: product.name, productCode: product.code, unit: product.unit,

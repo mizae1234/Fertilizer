@@ -58,7 +58,7 @@ interface SaleDetail {
 
 interface ProductUnitInfo { id: string; unitName: string; conversionRate: string; sellingPrice: string; isBaseUnit: boolean; }
 interface Product { id: string; code: string; barcode?: string | null; name: string; unit: string; price: string; pointsPerUnit: number; brand?: string | null; productStocks: { warehouseId: string; quantity: number }[]; productUnits: ProductUnitInfo[]; }
-interface Warehouse { id: string; name: string; }
+interface Warehouse { id: string; name: string; isMain?: boolean; }
 interface Customer { id: string; name: string; phone: string; }
 
 interface EditItem {
@@ -431,8 +431,9 @@ export default function SaleDetailPage() {
 
     const addItem = () => {
         if (warehouses.length === 0) return;
+        const mainWh = warehouses.find(w => w.isMain) || warehouses[0];
         setItems(prev => [...prev, {
-            productId: '', warehouseId: warehouses[0].id, quantity: 1, unitPrice: 0, points: 0,
+            productId: '', warehouseId: mainWh.id, quantity: 1, unitPrice: 0, points: 0,
             itemDiscount: 0, itemDiscountMode: 'AMOUNT', itemDiscountInput: '',
             selectedUnitId: '', selectedUnitName: '', conversionRate: 1, productUnits: [],
         }]);

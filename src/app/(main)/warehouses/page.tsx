@@ -27,7 +27,7 @@ export default async function WarehousesPage({ searchParams }: Props) {
             },
             skip: (page - 1) * perPage,
             take: perPage,
-            orderBy: { createdAt: 'desc' },
+            orderBy: [{ isMain: 'desc' }, { createdAt: 'desc' }],
         }),
         prisma.warehouse.count({ where }),
     ]);

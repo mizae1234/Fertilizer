@@ -521,8 +521,9 @@ export default function POSPage() {
             setWarehouses(w);
             setCustomerGroups(cg);
             setBundles(b);
-            // Use user's default warehouse if set, otherwise first warehouse
-            const whId = userDefaultWhId && w.some((wh: any) => wh.id === userDefaultWhId) ? userDefaultWhId : w[0]?.id || '';
+            // Use user's default warehouse if set, otherwise main warehouse (or first warehouse)
+            const mainWh = w.find((wh: any) => wh.isMain) || w[0];
+            const whId = userDefaultWhId && w.some((wh: any) => wh.id === userDefaultWhId) ? userDefaultWhId : mainWh?.id || '';
             if (whId) setDefaultWarehouseId(whId);
         });
     }, []);

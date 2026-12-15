@@ -14,6 +14,7 @@ import { useUser } from '@/hooks/useUser';
 interface WarehouseOption {
     id: string;
     name: string;
+    isMain?: boolean;
 }
 
 interface IncomingLineItem {
@@ -68,7 +69,7 @@ export default function ReceiveIncomingBranchTransferPage() {
             setProducts(prodList);
             setWarehouses(whList);
             if (whList.length > 0) {
-                const mainWh = whList[0].id;
+                const mainWh = (whList.find((wh: WarehouseOption) => wh.isMain) || whList[0]).id;
                 setDefaultWarehouseId(mainWh);
                 setItems([
                     {

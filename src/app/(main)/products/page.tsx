@@ -25,7 +25,10 @@ export default async function ProductsPage({ searchParams }: Props) {
     const perPage = 10;
 
     const [warehouses, productGroups, brandsData] = await Promise.all([
-        prisma.warehouse.findMany({ where: { deletedAt: null, isActive: true }, orderBy: { name: 'asc' } }),
+        prisma.warehouse.findMany({
+            where: { deletedAt: null, isActive: true },
+            orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+        }),
         prisma.productGroup.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
         prisma.product.findMany({
             where: { brand: { not: null }, deletedAt: null },

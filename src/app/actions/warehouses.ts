@@ -9,7 +9,7 @@ export async function getWarehouses() {
         include: {
             _count: { select: { productStocks: true } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
     });
 }
 
@@ -58,4 +58,9 @@ export async function setMainWarehouse(id: string) {
     ]);
     revalidatePath('/warehouses');
     revalidatePath('/products');
+    revalidatePath('/goods-receive');
+    revalidatePath('/transfers');
+    revalidatePath('/stock-adjustments');
+    revalidatePath('/factory-returns');
+    revalidatePath('/stock-withdrawals');
 }

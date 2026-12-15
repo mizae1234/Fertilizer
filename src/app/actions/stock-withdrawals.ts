@@ -174,6 +174,12 @@ export async function getStockWithdrawals(page = 1, from = '', to = '', search =
             include: {
                 createdBy: { select: { name: true } },
                 _count: { select: { items: true } },
+                items: {
+                    include: {
+                        product: { select: { name: true, code: true, unit: true } },
+                        warehouse: { select: { name: true } },
+                    },
+                },
             },
             skip: (page - 1) * perPage,
             take: perPage,
@@ -190,6 +196,11 @@ export async function getStockWithdrawals(page = 1, from = '', to = '', search =
         records: records.map(r => ({
             ...r,
             totalAmount: Number(r.totalAmount),
+            items: r.items.map(it => ({
+                ...it,
+                unitCost: Number(it.unitCost),
+                totalCost: Number(it.totalCost),
+            })),
         })), 
         totalPages: Math.ceil(total / perPage), 
         total,

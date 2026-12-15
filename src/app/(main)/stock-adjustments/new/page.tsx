@@ -6,7 +6,7 @@ import { createStockAdjustment } from '@/app/actions/stock-adjustments';
 import AlertModal from '@/components/AlertModal';
 
 interface Product { id: string; name: string; code: string; unit: string; barcode?: string | null; brand?: string | null }
-interface Warehouse { id: string; name: string }
+interface Warehouse { id: string; name: string; isMain?: boolean }
 
 interface AdjustmentItem {
     productId: string;
@@ -112,7 +112,8 @@ export default function NewStockAdjustmentPage() {
             setProducts(Array.isArray(p) ? p : []);
             setWarehouses(w);
             if (w.length > 0) {
-                setItems(prev => prev.map(item => ({ ...item, warehouseId: w[0].id, warehouseName: w[0].name })));
+                const mainWh = w.find((wh: Warehouse) => wh.isMain) || w[0];
+                setItems(prev => prev.map(item => ({ ...item, warehouseId: mainWh.id, warehouseName: mainWh.name })));
             }
         });
     }, []);
@@ -137,9 +138,10 @@ export default function NewStockAdjustmentPage() {
 
     const addItem = () => {
         const defaultReason = adjustmentType === 'decrease' ? 'ชำรุด' : 'ตรวจนับเกิน';
+        const mainWh = warehouses.find(w => w.isMain) || warehouses[0];
         setItems(prev => [...prev, {
             productId: '', productName: '', productCode: '', productUnit: '',
-            warehouseId: warehouses[0]?.id || '', warehouseName: warehouses[0]?.name || '',
+            warehouseId: mainWh?.id || '', warehouseName: mainWh?.name || '',
             quantity: 1, reason: defaultReason, currentStock: null,
         }]);
     };

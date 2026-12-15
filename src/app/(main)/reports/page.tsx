@@ -915,6 +915,7 @@ function InventoryTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
     const [detailPage, setDetailPage] = useState(1);
     const DETAIL_PAGE_SIZE = 15;
     const [withdrawalPage, setWithdrawalPage] = useState(1);
+    const [expandedWithdrawalId, setExpandedWithdrawalId] = useState<string | null>(null);
     const [returnsPage, setReturnsPage] = useState(1);
     const [returnsSearch, setReturnsSearch] = useState('');
     const [returnsSearchInput, setReturnsSearchInput] = useState('');
@@ -967,6 +968,7 @@ function InventoryTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
             'ผู้เบิก': r.requesterName,
             'วันที่': formatDate(r.createdAt),
             'สถานะ': r.status === 'CANCELLED' ? 'ยกเลิก' : 'อนุมัติแล้ว',
+            'รายการสินค้า': (r.items || []).map((i: any) => `${i.product?.name || ''} (${i.quantity} ${i.product?.unit || 'ชิ้น'})`).join(', '),
             'ยอดรวมต้นทุน': Number(r.totalAmount),
             'ผู้บันทึก': r.createdBy?.name || '-',
             'หมายเหตุ': r.notes || ''
@@ -1188,35 +1190,150 @@ function InventoryTab({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }
                                             <th className="text-center py-2 px-3 font-medium">สถานะ</th>
                                             <th className="text-right py-2 px-3 font-medium">จำนวนรายการ</th>
                                             <th className="text-right py-2 px-3 font-medium">มูลค่าต้นทุนรวม</th>
+                                            <th className="text-center py-2 px-3 font-medium">ดูสินค้า</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-gray-50">
+                                    <tbody className="divide-y divide-gray-100">
                                         {withdrawalsData.records.map((r, idx) => {
                                             const isCancelled = r.status === 'CANCELLED';
+                                            const isExpanded = expandedWithdrawalId === r.id;
+                                            const itemsList: any[] = Array.isArray(r.items) ? r.items : [];
                                             return (
-                                                <tr key={idx} className={`hover:bg-gray-50 ${isCancelled ? 'bg-gray-50/50 opacity-70' : ''}`}>
-                                                    <td className="py-2.5 px-3 text-xs text-gray-500">
-                                                        {new Date(r.createdAt).toLocaleString('th-TH')}
-                                                    </td>
-                                                    <td className="py-2.5 px-3 font-medium text-emerald-600">
-                                                        {r.withdrawalNumber}
-                                                    </td>
-                                                    <td className="py-2.5 px-3 text-gray-700">
-                                                        {r.requesterName}
-                                                    </td>
-                                                    <td className="py-2.5 px-3 text-xs text-gray-500">
-                                                        {r.createdBy?.name || '-'}
-                                                    </td>
-                                                    <td className="py-2.5 px-3 text-center">
-                                                        <StatusBadge status={r.status} />
-                                                    </td>
-                                                    <td className="py-2.5 px-3 text-right text-gray-600">
-                                                        {r._count?.items || 0} รายการ
-                                                    </td>
-                                                    <td className={`py-2.5 px-3 text-right font-semibold ${isCancelled ? 'line-through text-gray-400' : 'text-red-600'}`}>
-                                                        {formatCurrency(Number(r.totalAmount))}
-                                                    </td>
-                                                </tr>
+                                                <React.Fragment key={r.id || idx}>
+                                                    <tr className={`hover:bg-violet-50/40 transition-colors ${isCancelled ? 'bg-gray-50/50 opacity-75' : ''}`}>
+                                                        <td className="py-2.5 px-3 text-xs text-gray-500 whitespace-nowrap">
+                                                            {new Date(r.createdAt).toLocaleString('th-TH')}
+                                                        </td>
+                                                        <td className="py-2.5 px-3 font-medium whitespace-nowrap">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setExpandedWithdrawalId(isExpanded ? null : r.id)}
+                                                                className={`hover:underline text-left cursor-pointer ${isCancelled ? 'text-gray-400 line-through' : 'text-violet-600 hover:text-violet-800'}`}
+                                                                title="คลิกเพื่อดูรายการสินค้าในบิลเบิกนี้"
+                                                            >
+                                                                {r.withdrawalNumber}
+                                                            </button>
+                                                        </td>
+                                                        <td className="py-2.5 px-3 text-gray-700">
+                                                            {r.requesterName}
+                                                        </td>
+                                                        <td className="py-2.5 px-3 text-xs text-gray-500">
+                                                            {r.createdBy?.name || '-'}
+                                                        </td>
+                                                        <td className="py-2.5 px-3 text-center">
+                                                            <StatusBadge status={r.status} />
+                                                        </td>
+                                                        <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">
+                                                            {r._count?.items ?? itemsList.length} รายการ
+                                                        </td>
+                                                        <td className={`py-2.5 px-3 text-right font-semibold whitespace-nowrap ${isCancelled ? 'line-through text-gray-400' : 'text-red-600'}`}>
+                                                            {formatCurrency(Number(r.totalAmount))}
+                                                        </td>
+                                                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setExpandedWithdrawalId(isExpanded ? null : r.id)}
+                                                                className="px-2.5 py-1 text-xs font-medium text-violet-700 bg-violet-50 hover:bg-violet-100 rounded border border-violet-200 transition-colors cursor-pointer"
+                                                            >
+                                                                {isExpanded ? '▲ ย่อ' : '▼ สินค้า'}
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                    {isExpanded && (
+                                                        <tr className="bg-violet-50/20">
+                                                            <td colSpan={8} className="p-3 pl-6 sm:pl-8">
+                                                                <div className="bg-white rounded-lg border border-violet-200/70 p-3 shadow-xs space-y-2.5">
+                                                                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+                                                                        <div className="flex flex-wrap items-center gap-2">
+                                                                            <span className="font-semibold text-gray-700">
+                                                                                📤 รายการสินค้าในบิลเบิก {r.withdrawalNumber}
+                                                                            </span>
+                                                                            {r.approverName && (
+                                                                                <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
+                                                                                    ผู้อนุมัติ: {r.approverName}
+                                                                                </span>
+                                                                            )}
+                                                                            {r.packerName && (
+                                                                                <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
+                                                                                    ผู้จัดของ: {r.packerName}
+                                                                                </span>
+                                                                            )}
+                                                                            {r.withdrawerName && (
+                                                                                <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
+                                                                                    ผู้เบิก: {r.withdrawerName}
+                                                                                </span>
+                                                                            )}
+                                                                            {r.notes && (
+                                                                                <span className="text-violet-800 bg-violet-100/70 px-2 py-0.5 rounded">
+                                                                                    หมายเหตุ: {r.notes}
+                                                                                </span>
+                                                                            )}
+                                                                            {isCancelled && r.cancelReason && (
+                                                                                <span className="text-red-700 bg-red-50 border border-red-100 px-2 py-0.5 rounded">
+                                                                                    เหตุผลยกเลิก: {r.cancelReason}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                        <a
+                                                                            href={`/stock-withdrawals/${r.id}`}
+                                                                            target="_blank"
+                                                                            rel="noreferrer"
+                                                                            className="font-medium text-violet-600 hover:text-violet-800 hover:underline shrink-0"
+                                                                        >
+                                                                            เปิดดูใบเบิกเต็ม ↗
+                                                                        </a>
+                                                                    </div>
+                                                                    {itemsList.length === 0 ? (
+                                                                        <p className="text-xs text-gray-400 py-2 text-center">ไม่พบรายการสินค้าในบิลนี้</p>
+                                                                    ) : (
+                                                                        <div className="overflow-x-auto">
+                                                                            <table className="w-full text-xs">
+                                                                                <thead>
+                                                                                    <tr className="border-b border-gray-100 text-gray-400">
+                                                                                        <th className="text-left py-1.5 pr-2">รหัส</th>
+                                                                                        <th className="text-left py-1.5 px-2">สินค้า</th>
+                                                                                        <th className="text-left py-1.5 px-2">คลังที่เบิก</th>
+                                                                                        <th className="text-left py-1.5 px-2">หมายเหตุ</th>
+                                                                                        <th className="text-right py-1.5 px-2">จำนวน</th>
+                                                                                        <th className="text-right py-1.5 px-2">ต้นทุน/หน่วย</th>
+                                                                                        <th className="text-right py-1.5 pl-2">รวมต้นทุน</th>
+                                                                                    </tr>
+                                                                                </thead>
+                                                                                <tbody className="divide-y divide-gray-50">
+                                                                                    {itemsList.map((item: any, iIdx: number) => (
+                                                                                        <tr key={item.id || iIdx}>
+                                                                                            <td className="py-1.5 pr-2 text-gray-400 font-mono whitespace-nowrap">
+                                                                                                {item.product?.code || '-'}
+                                                                                            </td>
+                                                                                            <td className="py-1.5 px-2 font-medium text-gray-700">
+                                                                                                {item.product?.name || '-'}
+                                                                                            </td>
+                                                                                            <td className="py-1.5 px-2 text-gray-500 whitespace-nowrap">
+                                                                                                {item.warehouse?.name || '-'}
+                                                                                            </td>
+                                                                                            <td className="py-1.5 px-2 text-gray-400">
+                                                                                                {item.notes || '-'}
+                                                                                            </td>
+                                                                                            <td className="py-1.5 px-2 text-right font-semibold text-gray-800 whitespace-nowrap">
+                                                                                                {item.quantity} {item.product?.unit || 'ชิ้น'}
+                                                                                            </td>
+                                                                                            <td className="py-1.5 px-2 text-right text-gray-500 whitespace-nowrap">
+                                                                                                {formatCurrency(Number(item.unitCost))}
+                                                                                            </td>
+                                                                                            <td className={`py-1.5 pl-2 text-right font-semibold whitespace-nowrap ${isCancelled ? 'line-through text-gray-400' : 'text-red-600'}`}>
+                                                                                                {formatCurrency(Number(item.totalCost))}
+                                                                                            </td>
+                                                                                        </tr>
+                                                                                    ))}
+                                                                                </tbody>
+                                                                            </table>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                </React.Fragment>
                                             );
                                         })}
                                     </tbody>

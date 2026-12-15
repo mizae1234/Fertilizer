@@ -169,7 +169,7 @@ export async function getGoodsReceiveReportOptions(): Promise<GoodsReceiveReport
         prisma.warehouse.findMany({
             where: { deletedAt: null, isActive: true },
             select: { id: true, name: true },
-            orderBy: { name: 'asc' },
+            orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
         }),
     ]);
 

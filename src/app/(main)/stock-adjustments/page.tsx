@@ -7,22 +7,23 @@ import PageHeader from '@/components/PageHeader';
 import Pagination from '@/components/Pagination';
 import { isServerAdmin } from '@/lib/server-auth';
 
-interface Props { searchParams: Promise<{ page?: string; search?: string; from?: string; to?: string }> }
+interface Props { searchParams: Promise<{ page?: string; search?: string; from?: string; to?: string; all?: string }> }
 
 export default async function StockAdjustmentsPage({ searchParams }: Props) {
     const isAdmin = await isServerAdmin();
     const sp = await searchParams;
     const page = parseInt(sp.page || '1');
     const search = sp.search || '';
+    const isAll = sp.all === '1';
     const defaultFrom = () => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10); };
-    const from = sp.from || defaultFrom();
-    const to = sp.to || '';
+    const from = isAll ? '' : (sp.from || defaultFrom());
+    const to = isAll ? '' : (sp.to || '');
 
     const { records, totalPages, total } = await getStockAdjustments(page, search, from, to);
 
     const buildUrl = (params: Record<string, string>) => {
         const p = new URLSearchParams();
-        const vals = { page: String(page), search, from, to, ...params };
+        const vals: Record<string, string> = { page: String(page), search, from, to, ...(isAll ? { all: '1' } : {}), ...params };
         Object.entries(vals).forEach(([k, v]) => { if (v) p.set(k, v); });
         return `/stock-adjustments?${p.toString()}`;
     };
@@ -48,8 +49,9 @@ export default async function StockAdjustmentsPage({ searchParams }: Props) {
             <div className="bg-white rounded-xl shadow-md border border-gray-100 p-4 mb-4">
                 <div className="flex flex-wrap items-end gap-3">
                     <form method="get" action="/stock-adjustments" className="flex gap-2">
-                        <input type="hidden" name="from" value={from} />
-                        <input type="hidden" name="to" value={to} />
+                        {isAll && <input type="hidden" name="all" value="1" />}
+                        {from && <input type="hidden" name="from" value={from} />}
+                        {to && <input type="hidden" name="to" value={to} />}
                         <input type="text" name="search" defaultValue={search}
                             placeholder="🔍 ค้นหาเลขที่, เหตุผล, สินค้า..."
                             className="px-3 py-1.5 rounded-lg border border-gray-200 text-sm focus:ring-2 focus:ring-emerald-500 outline-none w-48" />
@@ -57,7 +59,7 @@ export default async function StockAdjustmentsPage({ searchParams }: Props) {
                         {search && <a href={buildUrl({ search: '', page: '1' })} className="px-3 py-1.5 rounded-lg bg-gray-100 text-gray-600 text-sm font-medium hover:bg-gray-200">ล้าง</a>}
                     </form>
                     <Suspense fallback={<div className="ml-auto h-9 w-64 bg-gray-100 rounded-lg animate-pulse" />}>
-                        <DateRangeFilter />
+                        <DateRangeFilter defaultFrom={from} defaultTo={to} />
                     </Suspense>
                 </div>
             </div>
@@ -101,7 +103,7 @@ export default async function StockAdjustmentsPage({ searchParams }: Props) {
                 </table>
 
                 {totalPages > 1 && (
-                    <Pagination page={page} totalPages={totalPages} basePath="/stock-adjustments" params={{ search, from, to }} />
+                    <Pagination page={page} totalPages={totalPages} basePath="/stock-adjustments" params={{ search, from, to, ...(isAll ? { all: '1' } : {}) }} />
                 )}
             </div>
 
@@ -127,7 +129,7 @@ export default async function StockAdjustmentsPage({ searchParams }: Props) {
                     ))
                 )}
                 {totalPages > 1 && (
-                    <Pagination page={page} totalPages={totalPages} basePath="/stock-adjustments" params={{ search, from, to }} />
+                    <Pagination page={page} totalPages={totalPages} basePath="/stock-adjustments" params={{ search, from, to, ...(isAll ? { all: '1' } : {}) }} />
                 )}
             </div>
         </div>

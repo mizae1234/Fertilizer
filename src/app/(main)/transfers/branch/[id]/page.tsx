@@ -23,6 +23,7 @@ import { useUser } from '@/hooks/useUser';
 interface WarehouseOption {
     id: string;
     name: string;
+    isMain?: boolean;
 }
 
 interface BranchTransferDetail {
@@ -226,7 +227,7 @@ export default function BranchTransferDetailPage() {
             ...prev,
             {
                 productId: '',
-                warehouseId: defaultWarehouseId || warehouses[0]?.id || '',
+                warehouseId: defaultWarehouseId || (warehouses.find(w => w.isMain) || warehouses[0])?.id || '',
                 quantity: 1,
                 unitCost: 0,
                 lotNo: '',

@@ -21,7 +21,7 @@ import PrintGoodsReceiveButton from './PrintGoodsReceiveButton';
 
 interface Vendor { id: string; name: string; phone: string | null; lineId: string | null }
 interface Product { id: string; name: string; code: string; unit: string; barcode?: string | null; brand?: string | null; }
-interface Warehouse { id: string; name: string }
+interface Warehouse { id: string; name: string; isMain?: boolean }
 
 interface GRItem {
     id?: string;
@@ -301,6 +301,7 @@ export default function GoodsReceiveDetailPage() {
 
     // Item helpers
     const addItem = () => {
+        const mainWh = warehouses.find(w => w.isMain) || warehouses[0];
         setItems([
             ...items,
             {
@@ -308,8 +309,8 @@ export default function GoodsReceiveDetailPage() {
                 productName: '',
                 productCode: '',
                 productUnit: '',
-                warehouseId: warehouses[0]?.id || '',
-                warehouseName: warehouses[0]?.name || '',
+                warehouseId: mainWh?.id || '',
+                warehouseName: mainWh?.name || '',
                 quantity: 1,
                 unitCost: 0,
                 discountMode: 'AMOUNT',
@@ -361,7 +362,7 @@ export default function GoodsReceiveDetailPage() {
     const zeroQuantityCount = items.filter(i => i.productId && (!i.quantity || i.quantity <= 0)).length;
 
     const handleLoadBrandProducts = (brandProducts: Product[], brandName: string) => {
-        const defaultWh = warehouses[0];
+        const defaultWh = warehouses.find(w => w.isMain) || warehouses[0];
         if (!defaultWh) return;
         if (brandProducts.length === 0) {
             showAlert(`สินค้ายี่ห้อ "${brandName}" อยู่ในรายการครบทุกตัวแล้ว`, 'warning', 'แจ้งเตือน');

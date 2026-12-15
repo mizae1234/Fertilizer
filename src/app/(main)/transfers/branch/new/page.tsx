@@ -27,6 +27,7 @@ interface ProductOption {
 interface WarehouseOption {
     id: string;
     name: string;
+    isMain?: boolean;
 }
 
 interface LineItem {
@@ -68,7 +69,8 @@ export default function NewBranchTransferPage() {
             setProducts(Array.isArray(p) ? p : []);
             setWarehouses(Array.isArray(w) ? w : []);
             if (Array.isArray(w) && w.length > 0) {
-                setWarehouseId(w[0].id);
+                const mainWh = w.find((wh: WarehouseOption) => wh.isMain) || w[0];
+                setWarehouseId(mainWh.id);
             }
         });
     }, []);

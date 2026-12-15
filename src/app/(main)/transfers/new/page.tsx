@@ -6,7 +6,7 @@ import { createTransfer } from '@/app/actions/transfers';
 import AlertModal from '@/components/AlertModal';
 
 interface Product { id: string; code: string; name: string; unit: string; barcode?: string | null; brand?: string | null; }
-interface Warehouse { id: string; name: string; }
+interface Warehouse { id: string; name: string; isMain?: boolean; }
 
 export default function NewTransferPage() {
     const router = useRouter();
@@ -28,8 +28,12 @@ export default function NewTransferPage() {
         ]).then(([p, w]) => {
             setProducts(p);
             setWarehouses(w);
-            if (w.length >= 2) { setFromWarehouseId(w[0].id); setToWarehouseId(w[1].id); }
-            else if (w.length === 1) { setFromWarehouseId(w[0].id); }
+            if (w.length > 0) {
+                const mainWh = w.find((wh: Warehouse) => wh.isMain) || w[0];
+                setFromWarehouseId(mainWh.id);
+                const otherWh = w.find((wh: Warehouse) => wh.id !== mainWh.id);
+                if (otherWh) setToWarehouseId(otherWh.id);
+            }
         });
     }, []);
 

@@ -14,6 +14,7 @@ interface Props {
         search?: string;
         from?: string;
         to?: string;
+        all?: string;
     }>;
 }
 
@@ -24,13 +25,14 @@ export default async function TransfersPage({ searchParams }: Props) {
     const status = sp.status || '';
     const direction = sp.direction || '';
     const search = (sp.search || '').trim();
+    const isAll = sp.all === '1';
     const defaultFrom = () => {
         const d = new Date();
         d.setDate(d.getDate() - 7);
         return d.toISOString().slice(0, 10);
     };
-    const from = sp.from ?? (search ? '' : defaultFrom());
-    const to = sp.to || '';
+    const from = isAll ? '' : (sp.from ?? (search ? '' : defaultFrom()));
+    const to = isAll ? '' : (sp.to || '');
     const perPage = 10;
     const adminUser = await isServerAdmin();
 
@@ -140,6 +142,7 @@ export default async function TransfersPage({ searchParams }: Props) {
                     search={search}
                     from={from}
                     to={to}
+                    isAll={isAll}
                 />
             </div>
         );
@@ -215,6 +218,7 @@ export default async function TransfersPage({ searchParams }: Props) {
                 status={status}
                 from={from}
                 to={to}
+                isAll={isAll}
             />
         </div>
     );

@@ -18,7 +18,7 @@ import { useUser } from '@/hooks/useUser';
 
 interface Vendor { id: string; name: string; phone: string | null }
 interface Product { id: string; name: string; code: string; unit: string; barcode?: string | null; brand?: string | null }
-interface Warehouse { id: string; name: string }
+interface Warehouse { id: string; name: string; isMain?: boolean }
 interface LineItem {
     productId: string;
     productName: string;
@@ -251,7 +251,11 @@ export default function NewGoodsReceivePage() {
             setVendors(v);
             setProducts(p);
             setWarehouses(w);
-            if (w.length > 0) setDefaultWarehouseId(w[0].id);
+            if (w.length > 0) {
+                const mainWh = w.find((wh: Warehouse) => wh.isMain) || w[0];
+                setDefaultWarehouseId(mainWh.id);
+                setItems(prev => prev.map(it => it.warehouseId ? it : { ...it, warehouseId: mainWh.id }));
+            }
         });
     }, []);
 
@@ -293,7 +297,7 @@ export default function NewGoodsReceivePage() {
             showAlert('ไม่พบคลังสินค้าในระบบ', 'warning', 'แจ้งเตือน');
             return;
         }
-        const whId = defaultWarehouseId || warehouses[0]?.id || '';
+        const whId = defaultWarehouseId || (warehouses.find(wh => wh.isMain) || warehouses[0])?.id || '';
         if (brandProducts.length === 0) {
             showAlert(`สินค้ายี่ห้อ "${brandName}" อยู่ในรายการครบทุกตัวแล้ว`, 'info', 'แจ้งเตือน');
             return;

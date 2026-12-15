@@ -31,6 +31,7 @@ export default function BranchTransfersSection({
     search,
     from,
     to,
+    isAll = false,
 }: {
     branchTransfers: BranchTransferRow[];
     adminUser: boolean;
@@ -43,6 +44,7 @@ export default function BranchTransfersSection({
     search: string;
     from: string;
     to: string;
+    isAll?: boolean;
 }) {
     const buildBtUrl = (overrides: Record<string, string>) => {
         const p = new URLSearchParams();
@@ -54,6 +56,7 @@ export default function BranchTransfersSection({
             search,
             from,
             to,
+            ...(isAll ? { all: '1' } : {}),
             ...overrides,
         };
         Object.entries(vals).forEach(([k, v]) => {
@@ -135,6 +138,7 @@ export default function BranchTransfersSection({
                 <div className="flex flex-wrap items-end gap-3">
                     <form method="get" action="/transfers" className="flex gap-2">
                         <input type="hidden" name="tab" value="branch" />
+                        {isAll && <input type="hidden" name="all" value="1" />}
                         {direction && <input type="hidden" name="direction" value={direction} />}
                         {status && <input type="hidden" name="status" value={status} />}
                         {from && <input type="hidden" name="from" value={from} />}
@@ -163,7 +167,7 @@ export default function BranchTransfersSection({
                     </form>
 
                     <Suspense fallback={<div className="ml-auto h-9 w-64 bg-gray-100 rounded-lg animate-pulse" />}>
-                        <DateRangeFilter />
+                        <DateRangeFilter defaultFrom={from} defaultTo={to} />
                     </Suspense>
                 </div>
             </div>
@@ -302,6 +306,7 @@ export default function BranchTransfersSection({
                             ...(search ? { search } : {}),
                             ...(from ? { from } : {}),
                             ...(to ? { to } : {}),
+                            ...(isAll ? { all: '1' } : {}),
                         }}
                     />
                 )}
