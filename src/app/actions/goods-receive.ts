@@ -303,21 +303,114 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
             gr.discountPercent
         );
 
-        // Run stock updates + transaction creates sequentially so duplicate products in the same GR accumulate accurately
+        // Pre-compute per-product totals across ALL lines in this GR (e.g., 10 paid @ 50 + 3 freebies @ 0 => 500 / 13 = 38.46)
+        const productBatchTotals = new Map<
+            string,
+            { totalQty: number; totalValue: number; lineCount: number }
+        >();
+        // Group stock increments by (productId, warehouseId) so multi-line paid + freebie rows blend atomically per warehouse
+        const whGroups = new Map<
+            string,
+            { productId: string; warehouseId: string; addQty: number; addValue: number }
+        >();
+
         for (const item of gr.items) {
+            const itemQty = roundQty(item.quantity);
+            const effectiveCost = computeEffectiveGrItemUnitCost(item, discountRatio);
+            const itemValue = itemQty * effectiveCost;
+
+            const prodEntry = productBatchTotals.get(item.productId);
+            if (prodEntry) {
+                prodEntry.totalQty = roundQty(prodEntry.totalQty + itemQty);
+                prodEntry.totalValue += itemValue;
+                prodEntry.lineCount += 1;
+            } else {
+                productBatchTotals.set(item.productId, {
+                    totalQty: itemQty,
+                    totalValue: itemValue,
+                    lineCount: 1,
+                });
+            }
+
+            const whKey = `${item.productId}_${item.warehouseId}`;
+            const whGroup = whGroups.get(whKey);
+            if (whGroup) {
+                whGroup.addQty = roundQty(whGroup.addQty + itemQty);
+                whGroup.addValue += itemValue;
+            } else {
+                whGroups.set(whKey, {
+                    productId: item.productId,
+                    warehouseId: item.warehouseId,
+                    addQty: itemQty,
+                    addValue: itemValue,
+                });
+            }
+        }
+
+        // 1) Update ProductStock once per (productId, warehouseId) using the blended batch cost
+        for (const group of whGroups.values()) {
             const existing = await tx.productStock.findUnique({
                 where: {
                     productId_warehouseId: {
-                        productId: item.productId,
-                        warehouseId: item.warehouseId,
+                        productId: group.productId,
+                        warehouseId: group.warehouseId,
                     },
                 },
             });
 
+            const groupBlendedCost = group.addQty > 0 ? group.addValue / group.addQty : 0;
+            const roundedGroupBlendedCost = Math.round(groupBlendedCost * 100) / 100;
+
+            if (existing) {
+                const oldQty = existing.quantity;
+                const oldCost = Number(existing.avgCost);
+                const totalQty = roundQty(oldQty + group.addQty);
+                const avgCost =
+                    oldQty <= 0
+                        ? groupBlendedCost
+                        : totalQty > 0
+                            ? ((oldQty * oldCost) + group.addValue) / totalQty
+                            : groupBlendedCost;
+
+                await tx.productStock.update({
+                    where: { id: existing.id },
+                    data: {
+                        quantity: totalQty,
+                        avgCost: parseFloat(avgCost.toFixed(2)),
+                        lastCost:
+                            roundedGroupBlendedCost > 0 || Number(existing.lastCost) === 0
+                                ? roundedGroupBlendedCost
+                                : existing.lastCost,
+                    },
+                });
+            } else {
+                await tx.productStock.create({
+                    data: {
+                        productId: group.productId,
+                        warehouseId: group.warehouseId,
+                        quantity: group.addQty,
+                        avgCost: roundedGroupBlendedCost,
+                        lastCost: roundedGroupBlendedCost,
+                    },
+                });
+            }
+        }
+
+        // 2) Record 1:1 StockTransaction per GR item line + update mfgDate / expDate
+        for (const item of gr.items) {
             const newQty = roundQty(item.quantity);
             const effectiveCost = computeEffectiveGrItemUnitCost(item, discountRatio);
             const roundedEffectiveCost = Math.round(effectiveCost * 100) / 100;
             const itemDisc = Number(item.itemDiscount || 0);
+            const prodBatch = productBatchTotals.get(item.productId);
+            const roundedBatchBlended =
+                prodBatch && prodBatch.totalQty > 0
+                    ? Math.round((prodBatch.totalValue / prodBatch.totalQty) * 100) / 100
+                    : roundedEffectiveCost;
+            const multiLineSuffix =
+                prodBatch && prodBatch.lineCount > 1 && roundedBatchBlended !== roundedEffectiveCost
+                    ? ` [ทุนเฉลี่ยรวมในบิล ฿${roundedBatchBlended}]`
+                    : '';
             const txDiscountSuffix =
                 itemDisc > 0 && billDiscount > 0
                     ? ' (หักส่วนลดรายสินค้าและส่วนลดท้ายบิลเฉลี่ยแล้ว)'
@@ -326,36 +419,6 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
                         : billDiscount > 0
                             ? ' (หักส่วนลดท้ายบิลเฉลี่ยแล้ว)'
                             : '';
-
-            if (existing) {
-                const oldQty = existing.quantity;
-                const oldCost = Number(existing.avgCost);
-                const totalQty = roundQty(oldQty + newQty);
-                const avgCost = oldQty <= 0
-                    ? effectiveCost
-                    : totalQty > 0
-                        ? ((oldQty * oldCost) + (newQty * effectiveCost)) / totalQty
-                        : effectiveCost;
-
-                await tx.productStock.update({
-                    where: { id: existing.id },
-                    data: {
-                        quantity: totalQty,
-                        avgCost: parseFloat(avgCost.toFixed(2)),
-                        lastCost: roundedEffectiveCost > 0 || Number(existing.lastCost) === 0 ? roundedEffectiveCost : existing.lastCost,
-                    },
-                });
-            } else {
-                await tx.productStock.create({
-                    data: {
-                        productId: item.productId,
-                        warehouseId: item.warehouseId,
-                        quantity: newQty,
-                        avgCost: roundedEffectiveCost,
-                        lastCost: roundedEffectiveCost,
-                    },
-                });
-            }
 
             await tx.stockTransaction.create({
                 data: {
@@ -367,7 +430,7 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
                     reference: gr.grNumber,
                     lotNo: item.lotNo || null,
                     userId: dbAdmin.id,
-                    notes: `รับสินค้าจาก GR ${gr.grNumber}${txDiscountSuffix}`,
+                    notes: `รับสินค้าจาก GR ${gr.grNumber}${txDiscountSuffix}${multiLineSuffix}`,
                 },
             });
 
@@ -383,7 +446,7 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
             }
         }
 
-        // Update product.cost based on costMethod for each product (aggregating all lines of the same product in this GR)
+        // 3) Update product.cost based on costMethod for each product (first blending all lines of the same product in this GR)
         for (const productId of productIds) {
             const prod = productMap[productId];
             if (!prod) continue;
@@ -400,28 +463,25 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
                 (s, i) => s + roundQty(i.quantity) * computeEffectiveGrItemUnitCost(i, discountRatio),
                 0
             );
+            // Blended net unit cost across ALL lines of this product in this GR (e.g. (50*10 + 0*3) / 13 = 38.46)
             const blendedNewCost = totalNewQty > 0 ? totalNewValue / totalNewQty : 0;
+            const roundedBlendedNewCost = Math.round(blendedNewCost * 100) / 100;
 
-            // For LAST / MANUAL when a GR has both a paid line and a 0-cost freebie line, prefer the last positive-cost line
-            const nonZeroItems = grItemsForProduct.filter(i => computeEffectiveGrItemUnitCost(i, discountRatio) > 0);
-            const representativeCostItem = nonZeroItems.length > 0
-                ? nonZeroItems[nonZeroItems.length - 1]
-                : grItemsForProduct[grItemsForProduct.length - 1];
-            const representativeNetCost = Math.round(
-                computeEffectiveGrItemUnitCost(representativeCostItem, discountRatio) * 100
-            ) / 100;
             const productItemDisc = Math.round(
                 grItemsForProduct.reduce((s, i) => s + Number(i.itemDiscount || 0), 0) * 100
             ) / 100;
             const discountParts: string[] = [];
+            if (grItemsForProduct.length > 1) {
+                discountParts.push(`รวม ${grItemsForProduct.length} บรรทัด ${totalNewQty} หน่วย เฉลี่ยในบิล ฿${roundedBlendedNewCost}`);
+            }
             if (productItemDisc > 0) discountParts.push(`ลดรายสินค้า ฿${productItemDisc}`);
             if (billDiscount > 0) discountParts.push(`หักส่วนลดท้ายบิล ฿${billDiscount}`);
             const discountNote = discountParts.length > 0 ? ` [${discountParts.join(', ')}]` : '';
 
             if (method === 'AVG') {
-                // Get total current stock across all warehouses for this product
+                // Get total current stock across all active non-deleted warehouses for this product
                 const stockAgg = await tx.productStock.aggregate({
-                    where: { productId },
+                    where: { productId, warehouse: { deletedAt: null } },
                     _sum: { quantity: true },
                 });
                 // Stock BEFORE this GR was added (subtract ALL GR qtys for this product we just added above)
@@ -448,11 +508,11 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
                         field: 'cost',
                         oldValue: String(oldCost),
                         newValue: String(parseFloat(newAvgCost.toFixed(2))),
-                        details: `อัพเดตต้นทุนเฉลี่ย จาก ฿${oldCost} → ฿${parseFloat(newAvgCost.toFixed(2))} (คงเหลือ ${currentStock} + รับใหม่ ${totalNewQty} @ ทุนสุทธิ ฿${Math.round(blendedNewCost * 100) / 100})${discountNote} (GR ${gr.grNumber})`,
+                        details: `อัพเดตต้นทุนเฉลี่ย จาก ฿${oldCost} → ฿${parseFloat(newAvgCost.toFixed(2))} (คงเหลือ ${currentStock} + รับใหม่ ${totalNewQty} @ ทุนสุทธิ ฿${roundedBlendedNewCost})${discountNote} (GR ${gr.grNumber})`,
                     },
                 });
             } else if (method === 'LAST') {
-                const newCost = representativeNetCost;
+                const newCost = roundedBlendedNewCost;
 
                 await tx.product.update({
                     where: { id: productId },
@@ -471,7 +531,7 @@ export async function approveGoodsReceive(id: string, costMethodOverrides?: Reco
                     },
                 });
             } else if (method === 'MANUAL') {
-                const newCost = representativeNetCost;
+                const newCost = roundedBlendedNewCost;
 
                 if (newCost !== oldCost) {
                     await tx.product.update({

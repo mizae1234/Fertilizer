@@ -144,9 +144,9 @@ export async function GET(
         const cancelledRefs = await getCancelledGrNumbers(prisma, [id]);
         const recentReceives = await prisma.stockTransaction.findMany({
             where: buildActiveReceiveTxWhere({ productId: id, cancelledRefs }),
-            select: { unitCost: true, reference: true },
+            select: { quantity: true, unitCost: true, reference: true },
             orderBy: { createdAt: 'desc' },
-            take: 10,
+            take: 50,
         });
         const computedAvgCost = Number(product.cost) || 0;
         const computedLastCost = pickLatestReceiveCost(recentReceives);

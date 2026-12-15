@@ -10,13 +10,14 @@ interface SaleData {
     discount: number;
     vatRate?: number;
     vatAmount?: number;
+    totalPoints?: number;
     paymentMethod: string;
     creditDueDate: string | null;
     payments: { method: string; amount: number; dueDate?: string }[] | null;
     notes: string | null;
     debtPaid: number;
     createdAt: string;
-    customer: { name: string; phone: string; address?: string | null; taxId?: string | null } | null;
+    customer: { name: string; phone: string; address?: string | null; taxId?: string | null; totalPoints?: number } | null;
     createdBy: { name: string };
     items: {
         id: string;
@@ -50,8 +51,9 @@ function formatCurrency(n: number) {
 }
 
 function formatDate(d: string) {
-    return new Date(d).toLocaleDateString('th-TH', { year: 'numeric', month: '2-digit', day: '2-digit' }) + ' ' +
-        new Date(d).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    const dt = new Date(d);
+    return dt.toLocaleDateString('th-TH', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Bangkok' }) + ' ' +
+        dt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Bangkok' });
 }
 
 // Thai number to text
@@ -272,6 +274,34 @@ export default function InvoicePrint({ sale, template }: { sale: SaleData; templ
             {totalCredit > 0 && sale.creditDueDate && (
                 <div style={{ fontSize: 11, color: '#dc2626', marginBottom: 5, fontWeight: 600 }}>
                     กำหนดชำระเงิน: {new Date(sale.creditDueDate).toLocaleDateString('th-TH', { year: 'numeric', month: '2-digit', day: '2-digit' })}
+                </div>
+            )}
+
+            {/* Customer Points Summary (A4) */}
+            {(template?.showCustomer !== false) && sale.customer && typeof sale.customer.totalPoints === 'number' && (
+                <div style={{
+                    marginBottom: 5,
+                    padding: '4px 10px',
+                    background: '#f0fdf4',
+                    borderRadius: 6,
+                    border: '1px solid #86efac',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 11,
+                    color: '#166534',
+                }}>
+                    <span>
+                        ⭐ แต้มสะสมคุณ <strong>{sale.customer.name}</strong>
+                        {sale.status !== 'CANCELLED' && typeof sale.totalPoints === 'number' && sale.totalPoints > 0 && (
+                            <span style={{ marginLeft: 8, color: '#15803d' }}>
+                                (ได้รับจากบิลนี้ <strong>+{sale.totalPoints.toLocaleString('th-TH')}</strong> แต้ม)
+                            </span>
+                        )}
+                    </span>
+                    <span>
+                        แต้มสะสมคงเหลือทั้งหมด: <strong style={{ fontSize: 12, color: '#14532d' }}>{sale.customer.totalPoints.toLocaleString('th-TH')} แต้ม</strong>
+                    </span>
                 </div>
             )}
 

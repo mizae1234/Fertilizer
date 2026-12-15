@@ -8,6 +8,7 @@ import StatusBadge from '@/components/StatusBadge';
 import ConfirmModal from '@/components/ConfirmModal';
 import AlertModal from '@/components/AlertModal';
 import PosDiscountInput from '@/components/pos/PosDiscountInput';
+import CreditDueDateField from '@/components/pos/CreditDueDateField';
 import VatRateInput from '@/components/shared/VatRateInput';
 import { resolveDiscountInputToFields, roundMoney, type DiscountMode } from '@/lib/gr-discount-math';
 import { formatCurrency, formatDateTime, formatNumber, roundQty, cleanSearchText } from '@/lib/utils';
@@ -794,13 +795,12 @@ export default function SaleDetailPage() {
                     </div>
                 </div>
                 {isEditing && (sale.paymentMethod === 'CREDIT' || sale.paymentMethod === 'SPLIT' || !!sale.creditDueDate) && (
-                    <div className="mt-4 pt-4 border-t border-gray-100">
+                    <div className="mt-4 pt-4 border-t border-gray-100 max-w-md">
                         <label className="text-xs font-semibold text-orange-600 block mb-1.5">📅 กำหนดชำระเครดิต (เลื่อนวันครบกำหนด)</label>
-                        <input
-                            type="date"
+                        <CreditDueDateField
                             value={editCreditDueDate}
-                            onChange={e => setEditCreditDueDate(e.target.value)}
-                            className="px-3 py-2 rounded-lg border border-orange-200 bg-orange-50/40 text-sm font-medium text-gray-800 focus:ring-2 focus:ring-orange-400 outline-none"
+                            onChange={setEditCreditDueDate}
+                            label="📅 ครบกำหนด:"
                         />
                     </div>
                 )}

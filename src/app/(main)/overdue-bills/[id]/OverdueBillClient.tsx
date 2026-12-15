@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { addInterest, payDebt, deleteInterest, postponeDueDate } from '@/app/actions/debt';
 import { useRouter } from 'next/navigation';
+import CreditDueDateField from '@/components/pos/CreditDueDateField';
 
 const formatCurrency = (n: number) => '฿' + n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatDate = (d: string | Date | null | undefined) => {
@@ -176,12 +177,11 @@ function DebtPaymentModal({ total, loading, onConfirm, onClose }: {
                             </div>
 
                             {line.method === 'CREDIT' && (
-                                <div className="flex items-center gap-2">
-                                    <label className="text-xs text-gray-500 shrink-0">📅 กำหนดชำระใหม่:</label>
-                                    <input type="date" value={line.dueDate}
-                                        onChange={e => updateLine(idx, { dueDate: e.target.value })}
-                                        className="flex-1 px-2 py-1.5 rounded-lg border border-gray-200 text-xs outline-none focus:ring-2 focus:ring-orange-500" />
-                                </div>
+                                <CreditDueDateField
+                                    value={line.dueDate}
+                                    onChange={nextDate => updateLine(idx, { dueDate: nextDate })}
+                                    label="📅 กำหนดชำระใหม่:"
+                                />
                             )}
                         </div>
                     ))}

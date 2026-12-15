@@ -104,7 +104,7 @@ export async function GET(request: Request) {
                         : { where: { warehouse: { deletedAt: null, isActive: true } }, select: { warehouseId: true, quantity: true } },
                 }
                 : {
-                    id: true, code: true, barcode: true, name: true, price: true, cost: true, unit: true,
+                    id: true, code: true, barcode: true, name: true, price: true, cost: true, costMethod: true, unit: true,
                     description: true, posNote: true, brand: true, packaging: true,
                     imageUrl: true, pointsPerUnit: true, minStock: true,
                     mfgDate: true, expDate: true,
@@ -132,6 +132,7 @@ export async function GET(request: Request) {
         if (isStaff) {
             serialized.forEach((p: any) => {
                 p.cost = 0;
+                p.costMethod = null;
             });
         }
 

@@ -11,7 +11,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
     const sale = await prisma.sale.findUnique({
         where: { id },
         include: {
-            customer: { select: { name: true, phone: true, address: true, taxId: true } },
+            customer: { select: { name: true, phone: true, address: true, taxId: true, totalPoints: true } },
             createdBy: { select: { name: true } },
             items: {
                 include: {

@@ -20,7 +20,7 @@ import { useUser } from '@/hooks/useUser';
 import PrintGoodsReceiveButton from './PrintGoodsReceiveButton';
 
 interface Vendor { id: string; name: string; phone: string | null; lineId: string | null }
-interface Product { id: string; name: string; code: string; unit: string; barcode?: string | null; brand?: string | null; }
+interface Product { id: string; name: string; code: string; unit: string; barcode?: string | null; brand?: string | null; costMethod?: string | null; }
 interface Warehouse { id: string; name: string; isMain?: boolean }
 
 interface GRItem {
@@ -771,8 +771,10 @@ export default function GoodsReceiveDetailPage() {
                         </div>
                         <div className="divide-y divide-gray-50">
                         {items.map((item, idx) => {
-                            const productCostMethod = gr?.items.find(i => i.productId === item.productId)?.product?.costMethod;
-                            const currentMethod = costMethodOverrides[item.productId] ?? productCostMethod ?? 'LAST';
+                            const productCostMethod =
+                                gr?.items.find(i => i.productId === item.productId)?.product?.costMethod ??
+                                products.find(p => p.id === item.productId)?.costMethod;
+                            const currentMethod = costMethodOverrides[item.productId] ?? productCostMethod ?? 'MANUAL';
                             const lineCalc = pendingBillTotals.lines[idx];
                             const netUnitCost = computeEffectiveGrItemUnitCost(
                                 normalizedPendingItems[idx],
@@ -921,6 +923,25 @@ export default function GoodsReceiveDetailPage() {
                                                     (ทุนสุทธิ {formatCurrency(netUnitCost)}/หน่วย)
                                                 </span>
                                             )}
+                                            {(() => {
+                                                if (!item.productId || item.quantity <= 0) return null;
+                                                const siblings = normalizedPendingItems.filter(
+                                                    it => it.productId === item.productId && it.quantity > 0
+                                                );
+                                                if (siblings.length <= 1) return null;
+                                                const totQty = siblings.reduce((s, it) => s + it.quantity, 0);
+                                                if (totQty <= 0) return null;
+                                                const totVal = siblings.reduce(
+                                                    (s, it) => s + it.quantity * computeEffectiveGrItemUnitCost(it, pendingBillTotals.discountRatio),
+                                                    0
+                                                );
+                                                const blended = Math.round((totVal / totQty) * 100) / 100;
+                                                return (
+                                                    <span className="ml-2 text-[11px] text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded font-medium tabular-nums">
+                                                        เฉลี่ยรวมในบิล ({roundQty(totQty)} {item.productUnit || 'หน่วย'}): {formatCurrency(blended)}/หน่วย
+                                                    </span>
+                                                );
+                                            })()}
                                         </div>
                                     )}
                                 </div>

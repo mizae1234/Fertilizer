@@ -112,24 +112,28 @@ export function computeWeightedAvgCost(samples: CostSample[]): number {
 }
 
 /**
- * Pick the most recent unit cost from `samples` (ordered newest-first),
- * preferring a positive cost when mixed with 0-cost freebies in the same latest batch.
+ * Pick the most recent unit cost from `samples` (ordered newest-first).
+ * When the latest receive belongs to a multi-line GR / Branch Transfer (`reference`),
+ * blends all lines of that same document by quantity (e.g. 10 paid @ 50 + 3 freebies @ 0 => 500 / 13 = 38.46).
  */
 export function pickLatestReceiveCost(
-    samples: Array<{ unitCost: number | Prisma.Decimal | string; reference?: string | null }>
+    samples: Array<{
+        quantity?: number;
+        unitCost: number | Prisma.Decimal | string;
+        reference?: string | null;
+    }>
 ): number {
     if (samples.length === 0) return 0;
     const latest = samples[0];
-    if (Number(latest.unitCost) > 0) {
-        return Math.round(Number(latest.unitCost) * 100) / 100;
-    }
-    // If the newest row was a 0-cost freebie line in a multi-line GR, check sibling lines in the same GR first
     if (latest.reference) {
-        const sameRefPositive = samples.find(
-            s => s.reference === latest.reference && Number(s.unitCost) > 0
-        );
-        if (sameRefPositive) {
-            return Math.round(Number(sameRefPositive.unitCost) * 100) / 100;
+        const sameRefSamples = samples.filter(s => s.reference === latest.reference);
+        const totalQty = sameRefSamples.reduce((sum, s) => sum + Number(s.quantity ?? 1), 0);
+        if (totalQty > 0) {
+            const totalVal = sameRefSamples.reduce(
+                (sum, s) => sum + Number(s.quantity ?? 1) * Number(s.unitCost),
+                0
+            );
+            return Math.round((totalVal / totalQty) * 100) / 100;
         }
     }
     return Math.round(Number(latest.unitCost) * 100) / 100;

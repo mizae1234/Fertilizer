@@ -343,6 +343,28 @@ export default function NewGoodsReceivePage() {
         vatRate
     );
 
+    // Per-product blended cost across multi-line entries in the same GR (e.g., 10 paid @ 50 + 3 freebies @ 0 => 38.46)
+    const multiLineProductStats = (() => {
+        const map = new Map<string, { lineCount: number; totalQty: number; totalNetValue: number }>();
+        normalizedItems.forEach((it) => {
+            if (!it.productId || !it.quantity || it.quantity <= 0) return;
+            const unitNet = computeEffectiveGrItemUnitCost(it, billTotals.discountRatio);
+            const cur = map.get(it.productId);
+            if (cur) {
+                cur.lineCount += 1;
+                cur.totalQty = Math.round((cur.totalQty + it.quantity) * 10000) / 10000;
+                cur.totalNetValue += it.quantity * unitNet;
+            } else {
+                map.set(it.productId, {
+                    lineCount: 1,
+                    totalQty: it.quantity,
+                    totalNetValue: it.quantity * unitNet,
+                });
+            }
+        });
+        return map;
+    })();
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!vendorId) { showAlert('กรุณาเลือกผู้ขาย/โรงงาน/บริษัท', 'warning', 'ข้อมูลไม่ครบ'); return; }
@@ -638,7 +660,7 @@ export default function NewGoodsReceivePage() {
                                                         className="w-full px-2 py-1 rounded-md border border-gray-200 text-xs bg-white text-gray-700"
                                                     />
                                                 </div>
-                                                {user?.role === 'ADMIN' && item.quantity > 0 && item.unitCost > 0 && (
+                                                {user?.role === 'ADMIN' && item.quantity > 0 && (
                                                     <div className="ml-auto text-right">
                                                         {lineCalc.itemDiscount > 0 && (
                                                             <span className="text-gray-400 line-through mr-1.5 tabular-nums">
@@ -654,6 +676,16 @@ export default function NewGoodsReceivePage() {
                                                                 (ทุนสุทธิ {formatCurrency(netUnitCost)}/หน่วย)
                                                             </span>
                                                         )}
+                                                        {(() => {
+                                                            const st = multiLineProductStats.get(item.productId);
+                                                            if (!st || st.lineCount <= 1 || st.totalQty <= 0) return null;
+                                                            const blended = Math.round((st.totalNetValue / st.totalQty) * 100) / 100;
+                                                            return (
+                                                                <span className="ml-2 text-[11px] text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded font-medium tabular-nums">
+                                                                    เฉลี่ยรวมในบิล ({st.totalQty} หน่วย): {formatCurrency(blended)}/หน่วย
+                                                                </span>
+                                                            );
+                                                        })()}
                                                     </div>
                                                 )}
                                             </div>

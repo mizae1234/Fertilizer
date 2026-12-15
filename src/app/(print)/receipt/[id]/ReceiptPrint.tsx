@@ -62,7 +62,9 @@ function formatReceiptQtyUnit(quantity: number, rawUnit: string) {
 function formatDate(d: string) {
     return new Date(d).toLocaleDateString('th-TH', {
         year: 'numeric', month: 'short', day: 'numeric',
-        hour: '2-digit', minute: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hour12: false,
+        timeZone: 'Asia/Bangkok',
     });
 }
 

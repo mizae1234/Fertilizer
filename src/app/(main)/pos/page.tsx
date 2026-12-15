@@ -7,6 +7,7 @@ import { formatCurrency, formatNumber, roundQty } from '@/lib/utils';
 import { resolveItemUnitPrice } from '@/lib/priceCalculator';
 import { resolveDiscountInputToFields, roundMoney, type DiscountMode } from '@/lib/gr-discount-math';
 import PosDiscountInput from '@/components/pos/PosDiscountInput';
+import CreditDueDateField from '@/components/pos/CreditDueDateField';
 import VatRateInput from '@/components/shared/VatRateInput';
 import AlertModal from '@/components/AlertModal';
 import { useShift } from '@/hooks/useShift';
@@ -289,13 +290,10 @@ function PaymentModal({ total, loading, onConfirm, onClose, defaultPrintType, al
 
                             {/* Credit due date */}
                             {line.method === 'CREDIT' && (
-                                <div className="flex items-center gap-2">
-                                    <label className="text-xs text-gray-500 shrink-0">📅 ครบกำหนด:</label>
-                                    <input type="date" value={line.dueDate}
-                                        onChange={e => updateLine(idx, { dueDate: e.target.value })}
-                                        className="flex-1 px-2 py-1.5 rounded-lg border border-gray-200 text-xs outline-none focus:ring-2 focus:ring-emerald-500"
-                                    />
-                                </div>
+                                <CreditDueDateField
+                                    value={line.dueDate}
+                                    onChange={nextDate => updateLine(idx, { dueDate: nextDate })}
+                                />
                             )}
 
                             {/* Cheque number */}

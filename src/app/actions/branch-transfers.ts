@@ -777,31 +777,53 @@ export async function approveIncomingBranchTransfer(
             });
             const productMap = new Map(products.map(p => [p.id, p]));
 
-            // 1) Increment ProductStock sequentially per line and write BRANCH_TRANSFER_IN StockTransaction
+            // 1) Group stock increments by (productId, warehouseId) so multi-line items blend atomically per warehouse
+            const whGroups = new Map<
+                string,
+                { productId: string; warehouseId: string; addQty: number; addValue: number }
+            >();
             for (const item of bt.items) {
                 const targetWhId = item.warehouseId || bt.warehouseId;
+                const itemQty = roundQty(item.quantity);
+                const lineUnitCost = Math.round(Number(item.unitCost) * 100) / 100;
+                const key = `${item.productId}_${targetWhId}`;
+                const group = whGroups.get(key);
+                if (group) {
+                    group.addQty = roundQty(group.addQty + itemQty);
+                    group.addValue += itemQty * lineUnitCost;
+                } else {
+                    whGroups.set(key, {
+                        productId: item.productId,
+                        warehouseId: targetWhId,
+                        addQty: itemQty,
+                        addValue: itemQty * lineUnitCost,
+                    });
+                }
+            }
+
+            for (const group of whGroups.values()) {
                 const existingStock = await tx.productStock.findUnique({
                     where: {
                         productId_warehouseId: {
-                            productId: item.productId,
-                            warehouseId: targetWhId,
+                            productId: group.productId,
+                            warehouseId: group.warehouseId,
                         },
                     },
                 });
 
-                const newQty = roundQty(item.quantity);
-                const lineUnitCost = Math.round(Number(item.unitCost) * 100) / 100;
+                const groupBlendedCost = group.addQty > 0 ? group.addValue / group.addQty : 0;
+                const roundedGroupBlendedCost = Math.round(groupBlendedCost * 100) / 100;
 
                 if (existingStock) {
                     const oldQty = existingStock.quantity;
                     const oldCost = Number(existingStock.avgCost);
-                    const totalQty = roundQty(oldQty + newQty);
+                    const totalQty = roundQty(oldQty + group.addQty);
                     const avgCost =
                         oldQty <= 0
-                            ? lineUnitCost
+                            ? groupBlendedCost
                             : totalQty > 0
-                              ? (oldQty * oldCost + newQty * lineUnitCost) / totalQty
-                              : lineUnitCost;
+                              ? (oldQty * oldCost + group.addValue) / totalQty
+                              : groupBlendedCost;
 
                     await tx.productStock.update({
                         where: { id: existingStock.id },
@@ -809,22 +831,28 @@ export async function approveIncomingBranchTransfer(
                             quantity: totalQty,
                             avgCost: parseFloat(avgCost.toFixed(2)),
                             lastCost:
-                                lineUnitCost > 0 || Number(existingStock.lastCost) === 0
-                                    ? lineUnitCost
+                                roundedGroupBlendedCost > 0 || Number(existingStock.lastCost) === 0
+                                    ? roundedGroupBlendedCost
                                     : existingStock.lastCost,
                         },
                     });
                 } else {
                     await tx.productStock.create({
                         data: {
-                            productId: item.productId,
-                            warehouseId: targetWhId,
-                            quantity: newQty,
-                            avgCost: lineUnitCost,
-                            lastCost: lineUnitCost,
+                            productId: group.productId,
+                            warehouseId: group.warehouseId,
+                            quantity: group.addQty,
+                            avgCost: roundedGroupBlendedCost,
+                            lastCost: roundedGroupBlendedCost,
                         },
                     });
                 }
+            }
+
+            for (const item of bt.items) {
+                const targetWhId = item.warehouseId || bt.warehouseId;
+                const newQty = roundQty(item.quantity);
+                const lineUnitCost = Math.round(Number(item.unitCost) * 100) / 100;
 
                 await tx.stockTransaction.create({
                     data: {
@@ -859,17 +887,11 @@ export async function approveIncomingBranchTransfer(
                     0
                 );
                 const blendedNewCost = totalNewQty > 0 ? totalNewValue / totalNewQty : 0;
-
-                const nonZeroItems = itemsForProd.filter(i => Number(i.unitCost) > 0);
-                const repItem =
-                    nonZeroItems.length > 0
-                        ? nonZeroItems[nonZeroItems.length - 1]
-                        : itemsForProd[itemsForProd.length - 1];
-                const repCost = Math.round(Number(repItem.unitCost) * 100) / 100;
+                const repCost = Math.round(blendedNewCost * 100) / 100;
 
                 if (method === 'AVG') {
                     const stockAgg = await tx.productStock.aggregate({
-                        where: { productId },
+                        where: { productId, warehouse: { deletedAt: null } },
                         _sum: { quantity: true },
                     });
                     const stockBefore = roundQty((stockAgg._sum.quantity ?? 0) - totalNewQty);
